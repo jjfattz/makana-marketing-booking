@@ -427,6 +427,15 @@ test('support tickets: help requests, numbering, replies, internal notes and HQ 
   assert.equal(made.json.emailed, 'leilani@kaiocean.example');
   assert.equal(made.json.messages[0].staff, true);
   assert.equal(p.mailer.sent.at(-1)!.subject, `[${made.json.id}] Your domain needs a DNS change`);
+
+  const log = ((await call('GET', '/v1/hq/audit?q=ticket', staffToken)).json as any[]).map((x) => x.what);
+  // Entries made in the same millisecond can come back in any order.
+  assert.deepEqual(log.slice(0, 4).sort(), [
+    `Opened ticket ${made.json.id} · Kai Ocean Adventures`,
+    `Ticket ${t.id} · Kai Ocean Adventures · solved · assigned to Staff`,
+    `Replied to ticket ${t.id} · Kai Ocean Adventures`,
+    `Internal note on ticket ${t.id} · Kai Ocean Adventures`
+  ].sort(), 'HQ’s audit log records each staff action on a ticket');
 });
 
 test('support sessions: start, keep alive, end, and end when idle, all logged', async () => {

@@ -33,6 +33,7 @@ import {
   ticketsOf,
   type Account,
   type Addon,
+  type AuditEntry,
   type AppliedDiscount,
   type AutoDiscount,
   type Booking,
@@ -53,6 +54,7 @@ import {
   type TimelineEntry,
   type Tour
 } from '@makana/core';
+import type { Context } from 'hono';
 import type { Platform } from '@makana/platform';
 import { P, HttpError, badRequest, conflict, forbidden, notFound, signToken } from './lib.ts';
 import { emit } from './webhooks.ts';
@@ -75,6 +77,23 @@ export const todayFor = (acct: Pick<Account, 'timezone'>) => dayIn(acct.timezone
 export async function audit(p: Platform, a: string, who: { name: string; uid?: string }, what: string, ip = '') {
   const id = `${Date.now().toString(36)}${newId(6)}`;
   await p.db.set(P.audit(a, id), { id, who: who.name, uid: who.uid ?? '', what, ip, at: nowIso() });
+}
+/**
+ * Answers `GET /accounts/:a/audit` and `GET /hq/audit` from the log at `path`: newest first, `q` searches who, action
+ * and IP, `format=csv` downloads every match (When, Who, Action, IP), otherwise JSON up to `limit` rows (default 200).
+ */
+export async function auditLog(c: Context, p: Platform, path: string, filename: string) {
+  const q = (c.req.query('q') ?? '').trim().toLowerCase();
+  let list = await p.db.list<AuditEntry>(path, { orderBy: ['at', 'desc'], limit: 2000 });
+  if (q) list = list.filter((x) => `${x.who} ${x.what} ${x.ip}`.toLowerCase().includes(q));
+  if (c.req.query('format') === 'csv') {
+    // Quoted, and a leading = + - @ is defused so a spreadsheet never runs a cell as a formula.
+    const cell = (v: string) => `"${(/^[=+\-@]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+    c.header('content-type', 'text/csv; charset=utf-8');
+    c.header('content-disposition', `attachment; filename="${filename}"`);
+    return c.body(['When,Who,Action,IP', ...list.map((x) => [x.at, x.who, x.what, x.ip].map((v) => cell(String(v))).join(','))].join('\n') + '\n');
+  }
+  return c.json(list.slice(0, Math.max(1, Number(c.req.query('limit')) || 200)));
 }
 export async function notify(p: Platform, a: string, n: Omit<Notification, 'id' | 'readBy' | 'at' | 'events'> & { at?: string; events?: string[] }) {
   const { events = [], ...rest } = n;
