@@ -73,31 +73,34 @@ editor (checked earlier).
 6. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
 7. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
    decision on how Makana collects plan fees. #9
+8. **Set up makanamarketing.com**: SendGrid sending domain (sign-in codes need it), DNS at Namecheap with the first
+   deploy, Stripe settings, and the public website the dashboard and themes already link to (`/help`, `/support`,
+   `/docs/themes/harbor`). #31
 
 ### Makana HQ (staff)
-8. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
+9. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
    The drawer's "Send Stripe onboarding link" calls `POST /hq/accounts/:id/stripe-link` (built).
-9. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
+10. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
    these already exists in `services/api/src/routes/hq.ts`; today these routes show the Accounts page. The
    "Create account manually" drawer and provisioning dialog in `Hq.tsx` are shared by Accounts and Access requests.
 
 ### Websites
-10. Websites list: the mockup's preview cards. #16
-11. Google Analytics 4 and Meta pixel. #17
-12. Website page Overview tab: stats, health, top pages. #18
-13. Website page Embeds tab: script, components, allowed sites. #19
-14. Deploy history with Roll back and auto-publish. #20
-15. Editor: page settings panel, and render the desktop preview at desktop width. #21
+11. Websites list: the mockup's preview cards. #16
+12. Google Analytics 4 and Meta pixel. #17
+13. Website page Overview tab: stats, health, top pages. #18
+14. Website page Embeds tab: script, components, allowed sites. #19
+15. Deploy history with Roll back and auto-publish. #20
+16. Editor: page settings panel, and render the desktop preview at desktop width. #21
 
 ### Catalog and polish
-16. Categories: drag to reorder, URL pattern, page address column. #22
-17. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
+17. Categories: drag to reorder, URL pattern, page address column. #22
+18. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
 
 ### Later
-18. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
+19. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
     from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
     policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
-19. **Docs and deploy**: keep this file current; deploy only when the user asks.
+20. **Docs and deploy**: keep this file current; deploy only when the user asks.
 
 ## Comparing with the mockup
 
