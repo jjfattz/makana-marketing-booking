@@ -5,11 +5,14 @@
  *   http://localhost:8787/v1/auth/...     sign-in
  *   http://localhost:8787/content/...     uploaded media
  *   http://<site>.localhost:8787/         published sites
+ *   POST http://localhost:8787/dev/dns    {"host":"example.com"} adds the DNS records a connected domain asks for, as
+ *                                         if its owner had added them (local DNS only; see LocalDns)
  */
 import { serve } from '@hono/node-server';
 import { spawn } from 'node:child_process';
-import { contentTypeFor, platformFromEnv } from '@makana/platform';
-import { createApi, runJobs } from '@makana/api';
+import { LocalDns, contentTypeFor, platformFromEnv } from '@makana/platform';
+import type { Site } from '@makana/core';
+import { createApi, runJobs, P } from '@makana/api';
 import { createAuth } from '@makana/auth';
 import { createEdge } from '@makana/edge';
 
@@ -28,6 +31,25 @@ async function content(req: Request) {
   });
 }
 
+/** Local stand-in for the business adding records at their registrar. */
+async function devDns(req: Request) {
+  if (!(p.dns instanceof LocalDns)) return Response.json({ error: 'DEV_DNS=system looks up real DNS; add the records at your DNS provider.' }, { status: 400 });
+  const { host } = (await req.json().catch(() => ({}))) as { host?: string };
+  const found: string[] = [];
+  for (const acct of await p.db.list<{ id: string }>('accounts'))
+    for (const site of await p.db.list<Site>(P.sites(acct.id)))
+      for (const d of site.domains)
+        if (!d.managed && (!host || d.host === host || d.host === `www.${host}`))
+          for (const r of d.records ?? []) {
+            if (!r.value) continue;
+            const key = ({ A: 'a', AAAA: 'aaaa', CNAME: 'cname', TXT: 'txt' } as const)[r.type];
+            const cur = await p.dns.lookup(r.name);
+            await p.dns.set(r.name, { [key]: [...new Set([...cur[key], r.value])] });
+            found.push(`${r.type} ${r.name} ${r.value}`);
+          }
+  return Response.json({ added: found, next: 'Use Check again on the Domains & SSL tab, or wait for the next job run (every minute).' });
+}
+
 serve(
   {
     port,
@@ -37,6 +59,7 @@ serve(
       const path = new URL(req.url).pathname;
       if (path.startsWith('/v1/auth/')) return auth.fetch(req);
       if (path.startsWith('/content/')) return content(req);
+      if (path === '/dev/dns' && req.method === 'POST') return devDns(req);
       return api.fetch(req);
     }
   },

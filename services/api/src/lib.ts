@@ -38,6 +38,8 @@ export const P = {
   sites: (a: string) => `accounts/${a}/sites`,
   siteHandle: (h: string) => `siteHandles/${h}`,
   host: (host: string) => `hosts/${host.toLowerCase()}`,
+  /** Certificates of removed custom domains, until Certificate Manager confirms they're gone. */
+  domainCleanup: (host: string) => `domainCleanup/${host.toLowerCase()}`,
   page: (a: string, s: string, id: string) => `accounts/${a}/sites/${s}/pages/${id}`,
   pages: (a: string, s: string) => `accounts/${a}/sites/${s}/pages`,
   menu: (a: string, s: string, h: string) => `accounts/${a}/sites/${s}/menus/${h}`,
@@ -114,6 +116,10 @@ export interface HostRecord {
   siteId: string;
   version: number | null;
   primary: string;
+  /** Redirect http:// to https:// (the site's Force HTTPS). Missing means yes. */
+  https?: boolean;
+  /** Send Strict-Transport-Security. Missing means yes. */
+  hsts?: boolean;
 }
 
 /* ---------- request context ---------- */

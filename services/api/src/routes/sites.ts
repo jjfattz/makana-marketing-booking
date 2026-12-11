@@ -1,10 +1,11 @@
 /** Sites, pages, menus, redirects, deploys and publishing. */
 import { Hono } from 'hono';
-import { Menu, PageInput, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
+import { DomainInput, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
 import type { Platform } from '@makana/platform';
 import { presetTemplate, PAGE_PRESETS } from '@makana/themes';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
 import { createSite, publishSite, repointMenu, siteTours, siteUrl } from '../sites.ts';
+import { checkDomain, connectDomain, makePrimary, recordsText, removeDomain, syncHosts } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 
 export function siteRoutes(p: Platform, store: ThemeStore) {
@@ -34,7 +35,56 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     const b = await body(c, SitePatch);
     const next = { ...site, ...b, updatedAt: nowIso() };
     await p.db.set(P.site(a, site.id), next);
+    // Force HTTPS and HSTS travel to the edge on the host records.
+    if (b.security) await syncHosts(p, a, site.id);
     return c.json(view(next));
+  });
+
+  /* ---------- domains ---------- */
+  r.post('/sites/:s/domains', need('websites', 'full'), async (c) => {
+    const site = await loadSite(c.get('account').id, c.req.param('s'));
+    const b = await body(c, DomainInput);
+    return c.json(view(await connectDomain(p, c.get('account'), site, b)), 201);
+  });
+  r.post('/sites/:s/domains/:host/check', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const host = c.req.param('host').toLowerCase();
+    // Check again covers the domain and its www, which share their records.
+    const group = site.domains.filter((d) => !d.managed && (d.host === host || (d.token && d.token === site.domains.find((x) => x.host === host)?.token)));
+    if (!group.length) throw notFound('That domain isn’t on this site');
+    for (const d of group) await checkDomain(p, a, site.id, d.host, { retry: true });
+    return c.json(view(await loadSite(a, site.id)));
+  });
+  r.post('/sites/:s/domains/:host/primary', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    await loadSite(a, c.req.param('s'));
+    return c.json(view(await makePrimary(p, a, c.req.param('s'), c.req.param('host').toLowerCase())));
+  });
+  r.delete('/sites/:s/domains/:host', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    await loadSite(a, c.req.param('s'));
+    return c.json(view(await removeDomain(p, a, c.req.param('s'), c.req.param('host').toLowerCase())));
+  });
+  r.post('/sites/:s/domains/:host/email', need('websites', 'full'), async (c) => {
+    const acct = c.get('account');
+    const site = await loadSite(acct.id, c.req.param('s'));
+    const b = await body(c, z.object({ to: z.string().trim().email(), note: z.string().max(2000).default('') }));
+    const host = c.req.param('host').toLowerCase();
+    const d = site.domains.find((x) => x.host === host && !x.managed);
+    if (!d) throw notFound('That domain isn’t on this site');
+    const group = site.domains.filter((x) => !x.managed && x.token === d.token);
+    const who = c.get('user').name || c.get('user').email;
+    const text = [
+      `${who} at ${acct.name} asked us to send you these DNS records. They connect ${group.map((x) => x.host).join(' and ')} to the ${acct.name} website on Makana.`,
+      b.note,
+      `Add them at the company where ${apexOf(host)} is registered (or wherever its DNS is managed):`,
+      recordsText(site, group),
+      'Names are relative to the domain ("@" is the domain itself). If there are other A or AAAA records for the same names, remove them. Makana looks for the records every few minutes; once they’re found it verifies the domain and issues a Google-managed SSL certificate, usually within 30 minutes.',
+      'Makana'
+    ].filter(Boolean);
+    await p.mailer.send({ to: b.to, subject: `DNS records to connect ${host} to Makana`, text: text.join('\n\n'), category: 'domain-records' });
+    return c.json({ ok: true });
   });
 
   r.post('/sites/:s/publish', need('websites', 'full'), async (c) => {

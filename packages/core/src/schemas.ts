@@ -193,12 +193,48 @@ export type Media = z.infer<typeof Media>;
 
 /* ---------- websites ---------- */
 
+/** A DNS record a custom domain needs, and whether the last check found it. */
+export const DnsRecord = z.object({
+  type: z.enum(['A', 'AAAA', 'CNAME', 'TXT']),
+  /** Full name, e.g. "_makana.konanightdives.com". */
+  name: z.string(),
+  value: z.string(),
+  /** point: sends visitors to Makana. verify: proves the business owns the domain. certificate: lets Google issue the certificate. */
+  purpose: z.enum(['point', 'verify', 'certificate']),
+  /** AAAA is recommended, not required: without it, visitors reach the site over IPv4. */
+  required: z.boolean().default(true),
+  found: z.boolean().default(false),
+  /** Other values seen at this name, such as an old host's address, that would send visitors elsewhere. */
+  other: z.array(z.string()).default([])
+});
+export type DnsRecord = z.infer<typeof DnsRecord>;
+
 export const Domain = z.object({
   host: z.string().toLowerCase(),
   primary: z.boolean().default(false),
+  /**
+   * pending-dns: waiting for the records. issuing-certificate: records found, Google is issuing the certificate.
+   * active: live on this domain. error: the certificate failed, or a live domain's records stopped pointing at Makana.
+   */
   status: z.enum(['pending-dns', 'issuing-certificate', 'active', 'error']).default('pending-dns'),
   /** True for the free name.makana.marketing address. */
-  managed: z.boolean().default(false)
+  managed: z.boolean().default(false),
+  /** The TXT value that proves ownership (shared by a domain and its www). */
+  token: z.string().optional(),
+  records: z.array(DnsRecord).optional(),
+  addedAt: isoDate.optional(),
+  checkedAt: isoDate.nullable().optional(),
+  verifiedAt: isoDate.nullable().optional(),
+  /** When the certificate was requested from Certificate Manager. */
+  certAt: isoDate.nullable().optional(),
+  liveAt: isoDate.nullable().optional(),
+  certExpiresAt: isoDate.nullable().optional(),
+  /** What's wrong, in words for the business, while status is error (or a pending domain has a known problem). */
+  problem: z.string().nullable().optional(),
+  /** Checks in a row that failed on a live domain; one bad lookup doesn't take a site down. */
+  misses: z.number().int().optional(),
+  /** Set when the business was alerted about the current problem, so it's raised once. */
+  alertedAt: isoDate.nullable().optional()
 });
 export type Domain = z.infer<typeof Domain>;
 
@@ -208,6 +244,8 @@ export const Site = z.object({
   handle: handleString,
   status: z.enum(['draft', 'live']).default('draft'),
   domains: z.array(Domain).default([]),
+  /** Force HTTPS redirects http:// requests; HSTS tells browsers to always use HTTPS (only with Force HTTPS). */
+  security: z.object({ forceHttps: z.boolean().default(true), hsts: z.boolean().default(true) }).default({ forceHttps: true, hsts: true }),
   mainThemeId: z.string().default(''),
   liveVersion: z.number().int().nullable().default(null),
   publishedAt: isoDate.nullable().default(null),
@@ -321,7 +359,8 @@ export const TourPatch = patchOf(TourInput);
 export const CategoryInput = Category.omit({ id: true, createdAt: true, updatedAt: true });
 export const CategoryPatch = patchOf(CategoryInput);
 export const SiteInput = z.object({ name: text(120).min(1), handle: handleString.optional() });
-export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true }));
+export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true, security: true }));
+export const DomainInput = z.object({ host: z.string().trim().min(1).max(260), www: z.boolean().default(true) });
 export const PageInput = z.object({
   title: text(140).min(1),
   path: sitePath.optional(),

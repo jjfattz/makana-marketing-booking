@@ -7,6 +7,7 @@ locals {
     DASHBOARD_URL        = local.dashboard_url
     API_URL              = local.api_url
     SITE_DOMAIN          = var.site_domain
+    WEBSITE_URL          = "https://${var.main_domain}"
     TRUSTED_PROXY_HOPS   = tostring(var.trusted_proxy_hops)
   }
   run = {
@@ -15,7 +16,16 @@ locals {
       ingress = "INGRESS_TRAFFIC_ALL"
       memory  = "1Gi"
       min     = 1
-      env     = { DASHBOARD_ORIGINS = local.dashboard_url, MAIL_FROM = var.mail_from, JOBS_ENABLED = "1", STRIPE_PUBLISHABLE_KEY = var.stripe_publishable_key }
+      env = {
+        DASHBOARD_ORIGINS      = local.dashboard_url
+        MAIL_FROM              = var.mail_from
+        JOBS_ENABLED           = "1"
+        STRIPE_PUBLISHABLE_KEY = var.stripe_publishable_key
+        # Custom domains: the records businesses add point here, and their certificates go in this map.
+        LB_IPV4  = google_compute_global_address.lb.address
+        LB_IPV6  = google_compute_global_address.lb_v6.address
+        CERT_MAP = google_certificate_manager_certificate_map.main.name
+      }
       secrets = { SENDGRID_API_KEY = "sendgrid-api-key", PREVIEW_SECRET = "preview-secret", STRIPE_SECRET_KEY = "stripe-secret-key", STRIPE_WEBHOOK_SECRET = "stripe-webhook-secret" }
     }
     auth = {

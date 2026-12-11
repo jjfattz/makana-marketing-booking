@@ -8,6 +8,7 @@ import {
   addDays,
   dayIn,
   fmtDate,
+  isReservedHandle,
   newId,
   nowIso,
   slugify,
@@ -26,6 +27,7 @@ import { P, body, badRequest, conflict, forbidden, notFound, type Env } from '..
 import { addMember } from './account.ts';
 import { provisionAccount } from '../provision.ts';
 import { createSite } from '../sites.ts';
+import { checkDomain } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { plansOf } from './settings.ts';
 import { ensureConnected, onboardingUrls } from '../connect.ts';
@@ -203,7 +205,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
       ['Approved', recentReq.filter((x) => x.status === 'approved').length],
       ['Stripe connected', stats.filter((a) => a.since.slice(0, 10) >= since90 && a.stripe === 'Enabled').length],
       ['First site live', stats.filter((a) => a.since.slice(0, 10) >= since90 && a.liveSites > 0).length],
-      ['Site on own domain', 0]
+      ['Site on own domain', stats.filter((a) => a.since.slice(0, 10) >= since90 && domains.some((d) => d.accountId === a.id && !d.managed && d.status === 'active')).length]
     ];
     return c.json({
       accounts: stats.length,
@@ -219,7 +221,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
       byKind: { operator: stats.filter((a) => a.kind === 'operator').length, reseller: stats.filter((a) => a.kind === 'reseller').length, both: stats.filter((a) => a.kind === 'both').length },
       attention: [
         ...stats.filter((a) => a.stripe === 'Restricted').map((a) => ({ ic: 'card', tone: 'danger', title: `Stripe restricted · ${a.name}`, sub: 'Payouts paused', href: `/hq/accounts?open=${a.id}` })),
-        ...domains.filter((d) => d.status === 'error').map((d) => ({ ic: 'lock', tone: 'danger', title: `Certificate failed · ${d.host}`, sub: d.account, href: '/hq/infra' })),
+        ...domains.filter((d) => d.status === 'error').map((d) => ({ ic: 'lock', tone: 'danger', title: `${d.liveAt ? 'Domain problem' : 'Certificate failed'} · ${d.host}`, sub: d.problem || d.account, href: '/hq/infra' })),
         ...(open.length ? [{ ic: 'inbox', tone: 'info', title: `${open.length} access request${open.length === 1 ? '' : 's'} waiting`, sub: `Oldest: ${ageText(open.map((x) => x.createdAt).sort()[0])}`, href: '/hq/requests' }] : []),
         ...tickets.filter((t) => t.status === 'open' && (t.priority === 'high' || t.priority === 'urgent')).map((t) => ({ ic: 'lifebuoy', tone: 'warn', title: `${t.id} · ${t.subject}`, sub: t.accountName, href: `/hq/support?open=${t.id}` }))
       ],
@@ -273,6 +275,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     if (!(await plansOf(p)).some((x) => x.id === b.plan)) throw badRequest('Unknown plan');
     const siteHandle = slugify(b.siteHandle).slice(0, 40);
     if (siteHandle.length < 2) throw badRequest('Choose a longer free address');
+    if (isReservedHandle(siteHandle)) throw badRequest(`${siteHandle}.${p.config.siteDomain} is kept for Makana. Choose another free address.`);
     // Check the address first, so a taken one doesn't leave a half-made account behind.
     if (await p.db.get(P.siteHandle(siteHandle))) throw conflict(`${siteHandle}.${p.config.siteDomain} is taken. Try another address.`);
     const { account, steps } = await createAccount(p, store, { name: cur.business, kind: cur.type, ownerEmail: cur.email, ownerName: cur.name, plan: b.plan, siteHandle }, me(c));
@@ -342,10 +345,29 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
 
   /* ---------- domains and services ---------- */
 
+  /** Every domain on every site, for HQ's Domains & services page and the overview. */
   async function domainList() {
     const accounts = await p.db.list<Account>('accounts');
-    const out: { host: string; account: string; accountId: string; site: string; status: string; managed: boolean }[] = [];
-    for (const a of accounts) for (const s of await p.db.list<Site>(P.sites(a.id))) for (const d of s.domains) out.push({ host: d.host, account: a.name, accountId: a.id, site: s.name, status: d.status, managed: d.managed });
+    const out = [];
+    for (const a of accounts)
+      for (const s of await p.db.list<Site>(P.sites(a.id)))
+        for (const d of s.domains)
+          out.push({
+            host: d.host,
+            account: a.name,
+            accountId: a.id,
+            site: s.name,
+            siteId: s.id,
+            status: d.status,
+            managed: d.managed,
+            primary: d.primary,
+            problem: d.problem ?? null,
+            records: (d.records ?? []).map((r) => ({ type: r.type, name: r.name, found: r.found, required: r.required })),
+            addedAt: d.addedAt ?? null,
+            checkedAt: d.checkedAt ?? null,
+            liveAt: d.liveAt ?? null,
+            certExpiresAt: d.certExpiresAt ?? null
+          });
     return out;
   }
   function services() {
@@ -356,10 +378,18 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
       { n: 'database', k: p.config.env === 'prod' ? 'Firestore' : 'Local file store', p95: 0, err: 0, inst: '—', ok: true },
       { n: 'email', k: 'SendGrid', ...cfg(p.config.env !== 'prod' || !!process.env.SENDGRID_API_KEY, ''), p95: 0, err: 0, inst: p.config.env === 'prod' ? (process.env.SENDGRID_API_KEY ? 'configured' : 'not configured') : 'console (local)' },
       { n: 'texts', k: 'Twilio', ok: p.config.env !== 'prod' || !!process.env.TWILIO_ACCOUNT_SID, p95: 0, err: 0, inst: p.config.env === 'prod' ? (process.env.TWILIO_ACCOUNT_SID ? 'configured' : 'not configured') : 'console (local)' },
-      { n: 'payments', k: 'Stripe', ok: p.payments.kind === 'fake' || !!process.env.STRIPE_SECRET_KEY, p95: 0, err: 0, inst: p.payments.kind === 'fake' ? 'test cards (local)' : 'live' }
+      { n: 'payments', k: 'Stripe', ok: p.payments.kind === 'fake' || !!process.env.STRIPE_SECRET_KEY, p95: 0, err: 0, inst: p.payments.kind === 'fake' ? 'test cards (local)' : 'live' },
+      { n: 'domain-certs', k: 'Certificate Manager', ok: p.certs.kind !== 'missing', p95: 0, err: 0, inst: p.certs.kind === 'local' ? 'simulated (local)' : p.certs.kind === 'missing' ? 'not configured' : 'certificate map' }
     ];
   }
   r.get('/hq/domains', async (c) => c.json(await domainList()));
+  // Retry: check the records now and, if the certificate failed, ask Google for a new one.
+  r.post('/hq/domains/check', async (c) => {
+    const b = await body(c, z.object({ accountId: z.string(), siteId: z.string(), host: z.string() }));
+    const site = await checkDomain(p, b.accountId, b.siteId, b.host.toLowerCase(), { retry: true });
+    await hqAudit(p, me(c), `Re-checked domain ${b.host}`);
+    return c.json(site.domains.find((d) => d.host === b.host.toLowerCase()));
+  });
   r.get('/hq/services', (c) => c.json(services()));
 
   /* ---------- support ---------- */

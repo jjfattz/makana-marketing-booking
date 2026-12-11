@@ -3,12 +3,14 @@ import { LocalBlobStore, GcsBlobStore, type BlobStore } from './blob.ts';
 import { DevTokens, FirebaseTokens, type TokenIssuer, type TokenVerifier } from './tokens.ts';
 import { ConsoleMailer, SendGridMailer, type Mailer } from './mail.ts';
 import { ConsoleSms, FakePayments, PaymentError, StripePayments, TwilioSms, type Payments, type Sms } from './payments.ts';
+import { GoogleCertificates, LocalCertificates, LocalDns, SystemDns, missingCertificates, type Certificates, type DnsResolver } from './domains.ts';
 
 export * from './db.ts';
 export * from './blob.ts';
 export * from './tokens.ts';
 export * from './mail.ts';
 export * from './payments.ts';
+export * from './domains.ts';
 
 export interface Config {
   env: 'dev' | 'test' | 'prod';
@@ -24,6 +26,11 @@ export interface Config {
   siteDomain: string;
   /** Preview and published-site URLs in development: http://<handle>.localhost:<port> */
   devSitePort?: number;
+  /** Makana's own public website, where the bare site domain (makana.marketing) redirects. */
+  websiteUrl: string;
+  /** The load balancer's addresses, which custom domains' A and AAAA records point at. Empty when not known. */
+  lbIpv4: string;
+  lbIpv6: string;
 }
 
 export interface Platform {
@@ -38,6 +45,10 @@ export interface Platform {
   mailer: Mailer;
   sms: Sms;
   payments: Payments;
+  /** DNS lookups for custom domains. */
+  dns: DnsResolver;
+  /** Google-managed certificates for custom domains (Certificate Manager). */
+  certs: Certificates;
 }
 
 const env = (k: string, d?: string) => {
@@ -52,7 +63,8 @@ const env = (k: string, d?: string) => {
  * SENDGRID_API_KEY and MAIL_FROM for services that send email and PREVIEW_SECRET for the API. Optional:
  * STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY for card payments, STRIPE_WEBHOOK_SECRET (the signing secrets of the
  * platform and Connect webhook endpoints, comma-separated) for Stripe's events, and TWILIO_ACCOUNT_SID,
- * TWILIO_AUTH_TOKEN, TWILIO_FROM for texts.
+ * TWILIO_AUTH_TOKEN, TWILIO_FROM for texts. Custom domains need LB_IPV4 and LB_IPV6 (the load balancer's addresses)
+ * and CERT_MAP (its Certificate Manager map); WEBSITE_URL is Makana's own website (https://makanamarketing.com).
  * Development: MAKANA_ENV=dev (the default) keeps everything under DATA_DIR (.data).
  */
 export async function platformFromEnv(): Promise<Platform> {
@@ -76,7 +88,10 @@ export async function platformFromEnv(): Promise<Platform> {
         // Only the API signs preview links; its entry point refuses to start without this.
         previewSecret: process.env.PREVIEW_SECRET ?? '',
         contentUrl: env('CONTENT_URL', `https://storage.googleapis.com/${contentBucket}`),
-        siteDomain: env('SITE_DOMAIN', 'makana.marketing')
+        siteDomain: env('SITE_DOMAIN', 'makana.marketing'),
+        websiteUrl: env('WEBSITE_URL', 'https://makanamarketing.com'),
+        lbIpv4: env('LB_IPV4', ''),
+        lbIpv6: env('LB_IPV6', '')
       },
       db: new FirestoreStore(firestore),
       content: new GcsBlobStore(storage.bucket(contentBucket)),
@@ -92,12 +107,15 @@ export async function platformFromEnv(): Promise<Platform> {
         : { send: async () => { throw new Error('Text messages are not set up (TWILIO_ACCOUNT_SID is missing)'); } },
       payments: process.env.STRIPE_SECRET_KEY
         ? new StripePayments(process.env.STRIPE_SECRET_KEY, (process.env.STRIPE_WEBHOOK_SECRET ?? '').split(',').map((x) => x.trim()).filter(Boolean))
-        : missingPayments()
+        : missingPayments(),
+      dns: new SystemDns(),
+      certs: process.env.CERT_MAP ? new GoogleCertificates(env('GOOGLE_CLOUD_PROJECT'), env('CERT_MAP')) : missingCertificates()
     };
   }
   const dir = env('DATA_DIR', '.data');
   const port = Number(env('PORT', '8787'));
   const tokens = new DevTokens(env('DEV_TOKEN_SECRET', 'makana-local-development-secret'));
+  const db = new MemoryStore({ file: `${dir}/db.json` });
   return {
     config: {
       env: mode,
@@ -106,16 +124,23 @@ export async function platformFromEnv(): Promise<Platform> {
       previewSecret: env('PREVIEW_SECRET', 'makana-local-preview-secret'),
       contentUrl: env('CONTENT_URL', `http://localhost:${port}/content`),
       siteDomain: env('SITE_DOMAIN', 'makana.marketing'),
-      devSitePort: port
+      devSitePort: port,
+      websiteUrl: env('WEBSITE_URL', 'https://makanamarketing.com'),
+      // Locally the "load balancer" is this machine.
+      lbIpv4: env('LB_IPV4', '127.0.0.1'),
+      lbIpv6: env('LB_IPV6', '::1')
     },
-    db: new MemoryStore({ file: `${dir}/db.json` }),
+    db,
     content: new LocalBlobStore(`${dir}/content`),
     sites: new LocalBlobStore(`${dir}/sites`),
     issuer: tokens,
     verifier: tokens,
     mailer: new ConsoleMailer(),
     sms: new ConsoleSms(),
-    payments: new FakePayments()
+    payments: new FakePayments(),
+    // DEV_DNS=system looks up real DNS; otherwise answers come from devDns/<name> (see POST /dev/dns in scripts/dev.ts).
+    dns: process.env.DEV_DNS === 'system' ? new SystemDns() : new LocalDns(db),
+    certs: new LocalCertificates(db)
   };
 }
 
@@ -139,17 +164,20 @@ export function clientIp(xff: string | undefined, hops = Number(process.env.TRUS
 }
 
 /** A fresh in-memory platform for tests. */
-export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; sms: ConsoleSms; payments: FakePayments } {
+export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; sms: ConsoleSms; payments: FakePayments; dns: LocalDns; certs: LocalCertificates } {
   const tokens = new DevTokens('test-secret-test-secret');
+  const db = new MemoryStore();
   return {
-    config: { env: 'test', dashboardUrl: 'http://dash.test', apiUrl: 'http://api.test', previewSecret: 'test-preview-secret', contentUrl: 'http://content.test', siteDomain: 'makana.marketing', devSitePort: 8787 },
-    db: new MemoryStore(),
+    config: { env: 'test', dashboardUrl: 'http://dash.test', apiUrl: 'http://api.test', previewSecret: 'test-preview-secret', contentUrl: 'http://content.test', siteDomain: 'makana.marketing', devSitePort: 8787, websiteUrl: 'https://makanamarketing.com', lbIpv4: '192.0.2.80', lbIpv6: '2001:db8::80' },
+    db,
     content: new LocalBlobStore(`${dir}/content`),
     sites: new LocalBlobStore(`${dir}/sites`),
     issuer: tokens,
     verifier: tokens,
     mailer: new ConsoleMailer(true),
     sms: new ConsoleSms(true),
-    payments: new FakePayments()
+    payments: new FakePayments(),
+    dns: new LocalDns(db),
+    certs: new LocalCertificates(db, 0)
   };
 }

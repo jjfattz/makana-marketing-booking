@@ -1,6 +1,7 @@
 /**
  * Scheduled work, run every few minutes: guest reminders and thank-you messages, alerts for payment links that
- * expired unpaid, each teammate's daily summary, and Stripe transfers that failed. Cloud Scheduler calls
+ * expired unpaid, each teammate's daily summary, Stripe transfers that failed, and custom domain checks (DNS records,
+ * certificates, and removing the certificates of removed domains). Cloud Scheduler calls
  * POST /internal/jobs in production; the local dev server runs it every minute. Each step marks its work before sending, so overlapping or repeated
  * runs never send the same message twice.
  */
@@ -10,12 +11,13 @@ import { P } from './lib.ts';
 import { departures, notify, sendTemplate } from './booking.ts';
 import { retryDue } from './webhooks.ts';
 import { retryTransfers } from './connect.ts';
+import { checkAccountDomains, cleanupCerts } from './domains.ts';
 
 const H = 36e5;
-export type JobCounts = { reminders: number; thanks: number; expired: number; summaries: number };
+export type JobCounts = { reminders: number; thanks: number; expired: number; summaries: number; domains: number };
 
 export async function runJobs(p: Platform, now = Date.now()): Promise<JobCounts> {
-  const total: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0 };
+  const total: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0, domains: 0 };
   for (const acct of await p.db.list<Account>('accounts')) {
     if (acct.status !== 'active') continue;
     try {
@@ -27,6 +29,7 @@ export async function runJobs(p: Platform, now = Date.now()): Promise<JobCounts>
   }
   // Stripe transfers to suppliers and sellers that didn't go through the first time.
   await retryTransfers(p).catch((e) => console.error('jobs: transfers:', (e as Error).message));
+  await cleanupCerts(p).catch((e) => console.error('jobs: certificates:', (e as Error).message));
   return total;
 }
 
@@ -34,7 +37,7 @@ async function accountJobs(p: Platform, acct: Account, now: number): Promise<Job
   const a = acct.id;
   const today = dayIn(acct.timezone, now);
   const tours = await p.db.list<Tour>(P.tours(a));
-  const n: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0 };
+  const n: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0, domains: 0 };
 
   /* ---------- reminders and thank-yous ---------- */
   const bookings = await p.db.list<Booking>(P.bookings(a), { where: [['date', '>=', addDays(today, -3)], ['date', '<=', addDays(today, 1)]] });
@@ -81,6 +84,9 @@ async function accountJobs(p: Platform, acct: Account, now: number): Promise<Job
 
   /* ---------- webhook sends waiting to retry ---------- */
   await retryDue(p, a, now);
+
+  /* ---------- custom domains: DNS records and certificates ---------- */
+  n.domains += await checkAccountDomains(p, a, now);
 
   /* ---------- daily summary, from 6 AM local ---------- */
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: acct.timezone, hour: '2-digit', hourCycle: 'h23' }).format(now));

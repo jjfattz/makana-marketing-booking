@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Crumbs, useAccount } from '../App.tsx';
-import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type Theme } from '../api.ts';
+import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteDomain, type Theme } from '../api.ts';
 import { Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, IconBtn, Link, Loading, Modal, PageHead, Pill, PopMenu, Seg, Tabs, ago, bytes, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
+import { ToggleRow, copyText } from '../kit.tsx';
 
 /* ---------- list ---------- */
 
@@ -133,6 +134,7 @@ export function SitePage({ siteId }: { siteId: string }) {
         }
       >
         {s.liveVersion != null ? <Pill tone="ok">Live · version {s.liveVersion}</Pill> : <Pill tone="mute">Not published yet</Pill>}
+        {sslPill(s) && <Pill tone={sslPill(s)![1]}>{sslPill(s)![0]}</Pill>}
         {can('websites', 'full') && <PublishButton site={s} onDone={site.reload} />}
       </PageHead>
       <Tabs
@@ -142,7 +144,7 @@ export function SitePage({ siteId }: { siteId: string }) {
           ['pages', 'Pages & URLs'],
           ['design', 'Design'],
           ['menus', 'Menus'],
-          ['domains', 'Domains'],
+          ['domains', 'Domains & SSL'],
           ['publishing', 'Publishing']
         ]}
       />
@@ -150,7 +152,7 @@ export function SitePage({ siteId }: { siteId: string }) {
         {tab === 'pages' && <PagesTab site={s} />}
         {tab === 'design' && <DesignTab site={s} onChange={site.reload} />}
         {tab === 'menus' && <MenusTab site={s} />}
-        {tab === 'domains' && <DomainsTab site={s} />}
+        {tab === 'domains' && <DomainsTab site={s} onChange={site.reload} />}
         {tab === 'publishing' && <PublishingTab site={s} />}
       </div>
     </>
@@ -837,31 +839,351 @@ export function MenuEditor({ site, menu, links, onClose, onSaved }: { site: Site
 
 /* ---------- domains and publishing ---------- */
 
-function DomainsTab({ site }: { site: Site }) {
+/** Domains connected together (a domain and its www) share one TXT record and one setup card. */
+const groupsOf = (domains: SiteDomain[]) => {
+  const out: SiteDomain[][] = [];
+  for (const d of domains.filter((x) => !x.managed)) {
+    const g = out.find((x) => x[0].token && x[0].token === d.token);
+    if (g) g.push(d);
+    else out.push([d]);
+  }
+  return out;
+};
+/** The registrable domain, for naming records the way registrars want them. */
+const apexOf = (host: string) => {
+  const parts = host.split('.');
+  return parts.slice(parts.length > 2 && /^(co|com|org|net|ne|or)\.[a-z]{2}$/.test(parts.slice(-2).join('.')) ? -3 : -2).join('.');
+};
+const relName = (name: string, apex: string) => (name === apex ? '@' : name.endsWith(`.${apex}`) ? name.slice(0, -apex.length - 1) : name);
+const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** The SSL pill for the page head: the state of the custom domains still being connected, or of the live ones. */
+export function sslPill(site: Site): [string, string] | null {
+  const custom = site.domains.filter((d) => !d.managed);
+  if (!custom.length) return null;
+  if (custom.some((d) => d.status === 'error')) return ['SSL problem', 'danger'];
+  if (custom.some((d) => d.status === 'pending-dns')) return ['Waiting on DNS', 'warn'];
+  if (custom.some((d) => d.status === 'issuing-certificate')) return ['Issuing certificate', 'info'];
+  return ['SSL active', 'ok'];
+}
+
+function DomainsTab({ site, onChange }: { site: Site; onChange: () => void }) {
+  const { acct, can } = useAccount();
+  const run = useAction();
+  const confirm = useConfirm();
+  const [connecting, setConnecting] = useState(false);
+  const [sec, setSec] = useState(site.security ?? { forceHttps: true, hsts: true });
+  const edit = can('websites', 'full');
+  const S = `/accounts/${acct.account.id}/sites/${site.id}`;
+  const groups = groupsOf(site.domains);
+  const setting = groups.filter((g) => g.some((d) => d.status !== 'active' && !d.liveAt));
+  const livePrimary = site.domains.find((d) => d.primary && d.status === 'active');
+  const saveSec = async (next: { forceHttps: boolean; hsts: boolean }) => {
+    setSec(next);
+    if (!(await run(() => api('PATCH', S, { security: next }), 'Saved · applies within a minute'))) setSec(sec);
+  };
+  const remove = async (d: SiteDomain) => {
+    if (!(await confirm({ title: `Remove ${d.host}?`, body: `${site.name} stops answering on ${d.host} and its SSL certificate is removed. ${d.primary ? 'Visitors land on the free address instead. ' : ''}You can connect it again later.`, ok: 'Remove domain', danger: true }))) return;
+    if (await run(() => api('DELETE', `${S}/domains/${encodeURIComponent(d.host)}`), `${d.host} removed`)) onChange();
+  };
+  const primary = async (d: SiteDomain) => {
+    if (await run(() => api('POST', `${S}/domains/${encodeURIComponent(d.host)}/primary`), `${d.host} is now the primary address`)) onChange();
+  };
+  // As in the mockup: the primary domain, then the ones that redirect to it, then the free address.
+  const rank = (d: SiteDomain) => (d.managed ? 2 : d.primary ? 0 : 1);
+  const role = (d: SiteDomain) => (d.managed ? (livePrimary ? 'Free Makana address' : 'Free Makana address · where visitors land') : d.primary ? (d.status === 'active' ? 'Primary' : 'Primary once live') : 'Redirects to primary');
+  const ssl = (d: SiteDomain): [string, string] =>
+    d.managed || d.status === 'active'
+      ? [d.certExpiresAt ? `Active · renews ${fmtDay(new Date(Date.parse(d.certExpiresAt) - 30 * 864e5).toISOString())}` : 'Active', 'ok']
+      : d.status === 'issuing-certificate'
+        ? ['Issuing', 'info']
+        : d.status === 'error'
+          ? [d.liveAt ? 'Active · problem' : 'Failed', 'danger']
+          : ['Waiting on DNS', 'warn'];
+  const dns = (d: SiteDomain): [string, string] => {
+    if (d.managed) return ['Managed', 'ok'];
+    if (d.status === 'error' && d.liveAt) return ['Not pointing to Makana', 'danger'];
+    if (d.verifiedAt && (d.status === 'active' || d.status === 'issuing-certificate')) return ['Verified', 'ok'];
+    const recs = (d.records ?? []).filter((r) => r.required);
+    const found = recs.filter((r) => r.found).length;
+    return [!d.checkedAt ? 'Not checked yet' : found ? `${found} of ${recs.length} found` : 'Not found', 'warn'];
+  };
+
   return (
-    <div className="stack">
-      <Card title="Domains" flush>
-        <div className="tw">
-          <table className="tbl">
-            <tbody>
-              {site.domains.map((d) => (
-                <tr key={d.host}>
-                  <td>
-                    <b>{d.host}</b>
-                    <span className="sub">{d.managed ? 'Free Makana address, HTTPS included' : 'Your domain'}</span>
-                  </td>
-                  <td>{d.primary && <Pill tone="info">Primary</Pill>}</td>
-                  <td className="r">{d.status === 'active' ? <Pill tone="ok">Connected</Pill> : <Pill tone="warn">{d.status.replace(/-/g, ' ')}</Pill>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <>
+      <div className="grid g-main">
+        <div className="stack">
+          {setting.map((g) => (
+            <DomainSetup key={g[0].host} site={site} group={g} onChange={onChange} />
+          ))}
+          <section className="card">
+            <div className="card-h">
+              <h2>Domains</h2>
+              {edit && <Btn size="sm" icon="plus" onClick={() => setConnecting(true)}>Connect a domain</Btn>}
+            </div>
+            <div className="card-b flush">
+              <div className="tw">
+                <table className="tbl stk">
+                  <thead>
+                    <tr>
+                      <th>Domain</th>
+                      <th>Role</th>
+                      <th>SSL</th>
+                      <th>DNS</th>
+                      {edit && <th />}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...site.domains].sort((x, y) => rank(x) - rank(y)).map((d) => {
+                      const [sl, st] = ssl(d);
+                      const [dl, dt] = dns(d);
+                      return (
+                        <tr key={d.host}>
+                          <td className="lead">
+                            <b>{d.host}</b>
+                            {d.problem && d.status === 'error' && <span className="sub" style={{ color: 'var(--danger)' }}>{d.problem}</span>}
+                          </td>
+                          <td data-l="Role">{role(d)}</td>
+                          <td data-l="SSL"><Pill tone={st}>{sl}</Pill></td>
+                          <td data-l="DNS"><Pill tone={dt}>{dl}</Pill></td>
+                          {edit && (
+                            <td className="r">
+                              {!d.managed || !d.primary ? (
+                                <PopMenu
+                                  align="right"
+                                  items={[
+                                    ...(!d.primary && (d.managed || d.status === 'active') ? [{ label: 'Make primary', icon: 'star', onClick: () => primary(d) }] : []),
+                                    ...(!d.managed ? [{ label: 'Remove', icon: 'trash', danger: true, onClick: () => remove(d) }] : [])
+                                  ]}
+                                  trigger={({ toggle, ref }) => (
+                                    <button type="button" className="icon-btn" onClick={toggle} ref={ref} aria-label={`More for ${d.host}`}>
+                                      <Icon n="more" />
+                                    </button>
+                                  )}
+                                />
+                              ) : null}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
         </div>
-      </Card>
-      <Callout icon="globe">
-        Connecting your own domain, like www.yourbusiness.com, with automatic HTTPS arrives in the next release. Your free address keeps working after you connect one.
-      </Callout>
-    </div>
+        <div className="stack">
+          <Card title="Security">
+            <ToggleRow title="Force HTTPS" sub="Redirect every http:// request" on={sec.forceHttps} disabled={!edit} onChange={(v) => saveSec({ forceHttps: v, hsts: v && sec.hsts })} />
+            <ToggleRow title="HSTS" sub={sec.forceHttps ? 'Tell browsers to always use HTTPS' : 'Needs Force HTTPS'} on={sec.forceHttps && sec.hsts} disabled={!edit || !sec.forceHttps} onChange={(v) => saveSec({ ...sec, hsts: v })} />
+          </Card>
+          {setting.length > 0 && (
+            <>
+              <Card title={<>Easier option <Pill tone="mute">Planned</Pill></>}>
+                <p style={{ fontSize: 13.5 }}>Pointing the domain’s nameservers to Makana, so we create every record for you, is planned. For now, add the records at your registrar.</p>
+              </Card>
+              <Callout>
+                <b>Why the A record?</b> Your domain points at Makana’s global load balancer. We add the domain to our certificate map, so the SSL certificate is issued and renewed without anything else from you.
+              </Callout>
+            </>
+          )}
+        </div>
+      </div>
+      {connecting && <ConnectDomain site={site} onClose={() => setConnecting(false)} onDone={() => (setConnecting(false), onChange())} />}
+    </>
+  );
+}
+
+function DomainSetup({ site, group, onChange }: { site: Site; group: SiteDomain[]; onChange: () => void }) {
+  const { acct, can } = useAccount();
+  const toast = useToast();
+  const run = useAction();
+  const [busy, setBusy] = useState(false);
+  const [emailing, setEmailing] = useState(false);
+  const main = group.find((d) => d.primary) ?? group[0];
+  const apex = apexOf(main.host);
+  const S = `/accounts/${acct.account.id}/sites/${site.id}`;
+  // One row per record; a TXT shared by the domain and its www shows once.
+  const rows = [...new Map(group.flatMap((d) => d.records ?? []).map((r) => [`${r.type} ${r.name}`, r])).values()];
+  const required = rows.filter((r) => r.required);
+  const recordsDone = required.length > 0 && required.every((r) => r.found) && rows.every((r) => !r.other.length);
+  const verified = group.every((d) => d.verifiedAt);
+  const issuing = group.some((d) => d.status === 'issuing-certificate');
+  const failed = group.find((d) => d.status === 'error');
+  const live = group.every((d) => d.status === 'active');
+  const certDone = live;
+  const checked = group.map((d) => d.checkedAt).filter(Boolean).sort().at(-1);
+  const check = async () => {
+    setBusy(true);
+    const s = await run(() => api<Site>('POST', `${S}/domains/${encodeURIComponent(main.host)}/check`));
+    setBusy(false);
+    if (!s) return;
+    const g = s.domains.filter((d) => group.some((x) => x.host === d.host));
+    const all = g.every((d) => (d.records ?? []).filter((r) => r.required).every((r) => r.found));
+    toast(g.every((d) => d.status === 'active') ? `${main.host} is live` : all ? 'All records found · domain verified' : 'Some records aren’t there yet', all ? 'check' : 'info');
+    onChange();
+  };
+  const steps: [string, ReactNode, 'done' | 'doing' | 'fail' | ''][] = [
+    ['Add the domain', group.map((d) => d.host).join(' and '), 'done'],
+    ['Add these records at your registrar', 'We look for them every few minutes. Most registrars update within an hour.', recordsDone ? 'done' : 'doing'],
+    ['Verify ownership', 'Automatic once the TXT record is found', verified ? 'done' : ''],
+    [
+      'Issue SSL certificate',
+      failed ? <span style={{ color: 'var(--danger)' }}>{failed.problem ?? 'Google couldn’t issue the certificate'}. Fix it, then Check again.</span> : issuing ? 'Issuing certificate · usually 10 to 30 minutes' : 'Google-managed certificate, renews automatically',
+      failed ? 'fail' : certDone ? 'done' : issuing ? 'doing' : ''
+    ],
+    ['Live', 'Site served from Makana’s CDN on your domain', live ? 'done' : '']
+  ];
+  const problem = group.find((d) => d.problem && d.status === 'pending-dns')?.problem;
+  return (
+    <section className="card">
+      <div className="card-h">
+        <h2>Connect {main.host}</h2>
+        <span className="muted" style={{ fontSize: 12.5 }}>{checked ? `Checked ${ago(checked)}` : 'Not checked yet'}</span>
+      </div>
+      <div className="card-b">
+        <div className="steps">
+          {steps.map(([a, b, st], i) => (
+            <div key={i} className={`step ${st}`}>
+              <span className="b">{st === 'done' ? <Icon n="check" cls="sm" /> : st === 'fail' ? <Icon n="x" cls="sm" /> : i + 1}</span>
+              <span className="x">
+                <b>{a}</b>
+                <span>{b}</span>
+                {i === 1 && (
+                  <>
+                    <div className="tw" style={{ marginTop: 10, border: '1px solid var(--line)', borderRadius: 10 }}>
+                      <table className="dns">
+                        <thead>
+                          <tr>
+                            <th>Type</th>
+                            <th>Name</th>
+                            <th>Value</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((r) => (
+                            <tr key={`${r.type} ${r.name}`}>
+                              <td>{r.type}</td>
+                              <td>{relName(r.name, apex)}</td>
+                              <td>
+                                {r.value ? (
+                                  <span className="copy-box">
+                                    {r.value}{' '}
+                                    <button className="btn ghost sm" type="button" style={{ height: 24, padding: '0 6px' }} aria-label={`Copy ${r.value}`} onClick={() => copyText(r.value, toast)}>
+                                      <Icon n="copy" cls="sm" />
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <span className="muted" style={{ fontFamily: 'var(--font)' }}>Being prepared · check again in a minute</span>
+                                )}
+                                {r.other.length > 0 && <span className="sub" style={{ display: 'block', fontFamily: 'var(--font)', color: 'var(--danger)', fontSize: 12 }}>Remove: {r.other.join(', ')}</span>}
+                              </td>
+                              <td style={{ fontFamily: 'var(--font)' }}>
+                                <Pill tone={r.found && !r.other.length ? 'ok' : r.other.length ? 'danger' : r.required ? 'warn' : 'mute'}>{r.found && !r.other.length ? 'Found' : r.other.length ? 'Points elsewhere' : r.required ? 'Not found' : 'Recommended'}</Pill>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {problem && <p style={{ marginTop: 8, fontSize: 12.5, color: 'var(--danger)' }}>{problem}</p>}
+                    {can('websites', 'full') && (
+                      <div className="row" style={{ marginTop: 10 }}>
+                        <Btn size="sm" icon="refresh" busy={busy} onClick={check}>{busy ? 'Checking…' : 'Check again'}</Btn>
+                        <Btn size="sm" kind="ghost" icon="mail" onClick={() => setEmailing(true)}>Email these to my web person</Btn>
+                      </div>
+                    )}
+                  </>
+                )}
+                {i === 3 && failed && can('websites', 'full') && (
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <Btn size="sm" icon="refresh" busy={busy} onClick={check}>Check again</Btn>
+                  </div>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+      {emailing && <EmailRecords site={site} host={main.host} onClose={() => setEmailing(false)} />}
+    </section>
+  );
+}
+
+function ConnectDomain({ site, onClose, onDone }: { site: Site; onClose: () => void; onDone: () => void }) {
+  const { acct } = useAccount();
+  const run = useAction();
+  const [host, setHost] = useState('');
+  const [www, setWww] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const clean = host.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const sub = clean.split('.').length > 2 && apexOf(clean) !== clean;
+  const go = async () => {
+    setBusy(true);
+    const s = await run(() => api<Site>('POST', `/accounts/${acct.account.id}/sites/${site.id}/domains`, { host: clean, www: www && !sub }), 'Domain added · now add the records');
+    setBusy(false);
+    if (s) onDone();
+  };
+  return (
+    <Modal
+      title="Connect a domain"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn kind="primary" busy={busy} disabled={!clean.includes('.')} onClick={go}>Continue</Btn>
+        </>
+      }
+    >
+      <Field label="Domain you own" hint="Don’t have one yet? You can buy one from any registrar and come back.">
+        <input className="in" value={host} placeholder="example.com" autoFocus onChange={(e) => setHost(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && clean.includes('.') && go()} />
+      </Field>
+      {!sub && <ToggleRow title="Also connect www" sub={`www.${clean || 'example.com'} redirects to ${clean || 'example.com'}`} on={www} onChange={setWww} />}
+    </Modal>
+  );
+}
+
+function EmailRecords({ site, host, onClose }: { site: Site; host: string; onClose: () => void }) {
+  const { acct } = useAccount();
+  const run = useAction();
+  const [to, setTo] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal
+      title="Email the records"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn
+            kind="primary"
+            icon="mail"
+            busy={busy}
+            disabled={!/^\S+@\S+\.\S+$/.test(to.trim())}
+            onClick={async () => {
+              setBusy(true);
+              const ok = await run(() => api('POST', `/accounts/${acct.account.id}/sites/${site.id}/domains/${encodeURIComponent(host)}/email`, { to: to.trim(), note }), `Records sent to ${to.trim()}`);
+              setBusy(false);
+              if (ok) onClose();
+            }}
+          >
+            Send
+          </Btn>
+        </>
+      }
+    >
+      <div className="stack">
+        <Field label="Their email" hint="They get every record above, with where to add them. Replies come to you.">
+          <input className="in" type="email" value={to} placeholder="webperson@example.com" onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        <Field label="Note (optional)">
+          <textarea className="in" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 

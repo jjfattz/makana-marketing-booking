@@ -1,13 +1,14 @@
 /** Site logic shared by routes: creating sites, the data themes render with, and publishing. */
-import { newId, nowIso, slugify, type Account, type Category, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type Theme, type Tour } from '@makana/core';
+import { isReservedHandle, newId, nowIso, slugify, type Account, type Category, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type Theme, type Tour } from '@makana/core';
 import type { Platform } from '@makana/platform';
 import { buildSite, checkTheme, type SiteData } from '@makana/themes';
-import { P, HttpError, badRequest, conflict, type HostRecord } from './lib.ts';
+import { P, HttpError, badRequest, conflict } from './lib.ts';
+import { primaryOf, syncHosts } from './domains.ts';
 import type { ThemeStore } from './theme-store.ts';
 import { notify } from './booking.ts';
 
 export function primaryHost(site: Site, p: Platform): string {
-  return (site.domains.find((d) => d.primary && d.status === 'active') ?? site.domains.find((d) => d.managed))?.host ?? `${site.handle}.${p.config.siteDomain}`;
+  return primaryOf(site, p.config.siteDomain);
 }
 
 /** The site's public address. Locally, sites are served at http://<handle>.localhost:<port>. */
@@ -32,7 +33,7 @@ export async function uniqueHandle(p: Platform, wanted: string): Promise<string>
   const base = slugify(wanted).slice(0, 30) || 'site';
   for (let i = 0; i < 50; i++) {
     const h = i ? `${base}-${i + 1}` : base;
-    if (h.length >= 2 && !(await p.db.get(P.siteHandle(h)))) return h;
+    if (h.length >= 2 && !isReservedHandle(h) && !(await p.db.get(P.siteHandle(h)))) return h;
   }
   return `${base}-${newId(5)}`;
 }
@@ -45,6 +46,7 @@ export function componentsUrl(p: Platform, accountId: string, siteId: string, pr
 /** Creates a site with the system pages, two menus and Harbor as its live theme. */
 export async function createSite(p: Platform, store: ThemeStore, account: Account, input: { name: string; handle?: string }, by: string): Promise<Site> {
   const handle = input.handle ? slugify(input.handle) : await uniqueHandle(p, input.name);
+  if (isReservedHandle(handle)) throw badRequest(`${handle}.${p.config.siteDomain} is kept for Makana. Choose another address.`);
   const id = newId(12);
   const now = nowIso();
   const site: Site = {
@@ -53,6 +55,7 @@ export async function createSite(p: Platform, store: ThemeStore, account: Accoun
     handle,
     status: 'draft',
     domains: [{ host: `${handle}.${p.config.siteDomain}`, primary: true, status: 'active', managed: true }],
+    security: { forceHttps: true, hsts: true },
     mainThemeId: '',
     liveVersion: null,
     publishedAt: null,
@@ -177,11 +180,9 @@ export async function publishSite(p: Platform, store: ThemeStore, account: Accou
       tx.update(P.site(account.id, site.id), { liveVersion: version, status: 'live', publishedAt: nowIso(), updatedAt: nowIso() });
       tx.set(P.deploy(account.id, site.id, deploy.id), live);
       if (prevLive) tx.update(P.deploy(account.id, site.id, `v${prevLive}`), { status: 'superseded' });
-      for (const d of s.domains) {
-        const rec: HostRecord = { accountId: account.id, siteId: site.id, version, primary: primaryHost(s, p) };
-        tx.set(P.host(d.host), rec);
-      }
     });
+    // The edge serves the new version on the free address and every live domain.
+    await syncHosts(p, account.id, site.id);
     // Keep the last 10 versions for rollbacks.
     if (version > 10) void p.sites.deletePrefix(`${site.id}/v${version - 10}`).catch(() => undefined);
     return live;
