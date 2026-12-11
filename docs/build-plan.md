@@ -25,18 +25,18 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (109 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (112 tests).
 
 | Area | State |
 |---|---|
 | Brand: the Makana crown logo | Built (2026-12-11). In the open sidebar, the crown mark followed by the white MAKANA MARKETING wordmark (`.brand-word` in `App.tsx`, added the same day at the owner's request); in the icon rail, the crown alone. The crown mark (`Logo` in `apps/dashboard/src/ui.tsx`) also in the workspace switcher, the HQ menu item and the setup page; the full MAKANA MARKETING lockup (`LogoFull`) on the sign-in page (white lettering, over the photo) and the request-access page; the crown as the favicon and Apple touch icon. Same in the mockup. See "The Makana logo" under Decisions |
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
-| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The other tabs still need a side-by-side check (#19 to #21) |
+| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The **Embeds tab** (#19, `EmbedsTab` in `Websites.tsx`): the script tag with the account handle, the calendar and book button with copyable snippets (the tour grid and cart are labelled Planned, #55), a live preview of the real `<makana-calendar>` in the site's theme colours, and **Allowed sites** (add a domain, optionally credited to a reseller partner; remove), which the booking API enforces (see "Embeds and allowed sites" below). The Deploys and editor tabs still need a side-by-side check (#20, #21) |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
-| Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. 3D Secure challenges are handled (the overlay and the payment page). Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists, allowed sites and partner credit for embeds (#19) |
+| Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. 3D Secure challenges are handled (the overlay and the payment page). Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists. Allowed sites and partner credit for embeds are built (#19): the components only run on the business's Makana sites and the domains it allows, and orders from a domain credited to a reseller carry that partner |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
 | Stripe Connect (`services/api/src/connect.ts`, `routes/stripe.ts`) | Built (#6). Express accounts made by HQ provisioning or "Connect with Stripe", onboarding through account links (Settings → Payments & payouts and the welcome checklist), status synced on return and from `account.updated`. Destination charges with Makana's fee; resale with a supplier on Makana is a platform charge plus transfers (supplier net, seller the rest less the fee), reversed on refunds. Payout, refund-in-Stripe and dispute events. HQ "Send Stripe onboarding link" API (`POST /hq/accounts/:id/stripe-link`); the button waits on the Accounts drawer (#10). Never run against real Stripe: test keys first (see `infra/README.md`). "Recent payouts" in Settings is still an estimate from orders |
 | Makana plan billing (`services/api/src/billing.ts`, Settings → Makana plan) | Built (#9). Stripe Billing on Makana's platform account; the per-booking fee stays on Stripe Connect. Every new account starts a 30-day trial with no card (a provisioning step); without a card Stripe pauses it and adding one charges the first month. Card on file (Stripe's card field with a SetupIntent, 3D Secure handled), upgrades charged the prorated difference at once (nothing changes if declined), downgrades at the end of the paid month (or cancelled by choosing the current plan), real invoices with Paid / Due / Failed, "Pay now", failed-payment and trial-ending notices by dashboard and email, start again after Stripe cancels. HQ: "Waive the first month", plan changes now or at renewal and coupons (`PATCH /hq/accounts/:id`, `/hq/coupons`), real MRR and trials (`/hq/overview`, `/hq/plans`), "Plan payment failing" and "Trial ended without a card" attention items. Locally a fake Stripe keeps its state in `devBilling/` and the job runner lets its time pass (renewals, retries). Never run against real Stripe yet |
@@ -60,14 +60,14 @@ the PR that finishes it. The list below came from comparing every dashboard page
 For each dashboard page: screenshot it next to the mockup (below), port the mockup's markup, seed whatever data makes
 it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
-**Already matching the mockup** (only data differences): Overview, the Websites list, the website page's header and Overview tab, Point of sale, Orders, the order page, Bookings,
+**Already matching the mockup** (only data differences): Overview, the Websites list, the website page's header, Overview and Embeds tabs, Point of sale, Orders, the order page, Bookings,
 Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests, Accounts, Domains & services, Support, Plans & fees and Audit log, and Settings and the tour
 editor (checked earlier).
 
 ### Beta blockers
 1. ~~Apply discounts to orders~~ Done (#3).
 2. ~~HQ Access requests page~~ Done (#4). Approval now creates the Stripe Express account too (#6).
-3. ~~Guest booking on customer websites~~ Done (#5). The Embeds tab's allowed sites and partner credit come with #19.
+3. ~~Guest booking on customer websites~~ Done (#5). Allowed sites and partner credit done (#19).
 4. ~~Stripe Connect Express for real~~ Done (#6). Before launch: run it once with Stripe test keys, confirm the
    merchant-of-record choice for resale (`on_behalf_of` = the seller) with Stripe. HQ's Accounts drawer has the "Send
    Stripe onboarding link" button (#10).
@@ -97,7 +97,8 @@ editor (checked earlier).
 14. ~~Website page Overview tab: stats, health, top pages~~ Done (#18). Still planned there: page speed (Largest
     paint) and the CDN's cache hit rate, which need real measurements (Chrome UX Report or the site's own beacon,
     and Cloud CDN logs or Monitoring).
-15. Website page Embeds tab: script, components, allowed sites. #19
+15. ~~Website page Embeds tab: script, components, allowed sites~~ Done (#19). The tour grid and cart components
+    are still planned (#55).
 16. Deploy history with Roll back and auto-publish. #20
 17. Editor: page settings panel, and render the desktop preview at desktop width. #21
 
@@ -236,7 +237,8 @@ the screenshots. Needs Google Chrome (set
 - **The components** are one plain script (`services/api/src/embed/v1.js`, served at `/v1/embed.js`) using shadow DOM,
   so a site's CSS can't break them; they take the page's `--button`, `--text`, `--line` and `--radius` (or `--mk-*`)
   colours. Stripe's card field sits in the page's own DOM and is slotted into the overlay. The theme engine adds the
-  script to every hosted page with the account and site in its URL; other sites use `data-account` on the tag.
+  script to every hosted page with the account and site in its URL; other sites use `data-account` on the tag, and
+  only work once the business allows them (see "Embeds and allowed sites" below).
 - **Account provisioning reports each step.** `createAccount` (`services/api/src/routes/hq.ts`) returns what each step
   did (`done`, `failed`, `skipped` or `planned`), and HQ shows exactly that. Only creating the workspace can fail the
   whole call; a website or email that fails leaves a working account. Approving a request checks the free address
@@ -443,4 +445,40 @@ the screenshots. Needs Google Chrome (set
     callout.
   - The seed edits the main site after publishing it (a redirect, the Private events page made public, a search
     description on the FAQ), so its button says "Publish 3 changes" like the mockup.
+- **Embeds and allowed sites** (#19; `EmbedsTab` in `apps/dashboard/src/pages/Websites.tsx`, `/sites/:s/embeds` in
+  `services/api/src/routes/sites.ts`, `embedAccess` in `services/api/src/routes/book.ts`).
+  - **Per account, not per site**: the list is `settings.embeds.allowed` (`AllowedSite` in
+    `packages/core/src/booking.ts`: `domain`, `partnerId`, `addedAt`, `addedBy`), because the script only names the
+    account. Every site's Embeds tab shows and edits the same list, and says so. It's changed only through
+    `POST /sites/:s/embeds/allowed` and `DELETE /sites/:s/embeds/allowed/:domain` (websites full access, written to the
+    audit log); `PATCH /settings` could also replace it, as with any settings section.
+  - **Strict by default**: an empty list means the components run only on the business's Makana sites. Nothing is
+    deployed, so no existing embed breaks.
+  - **The check is on the Origin header** of every `/v1/book/*` request. Allowed: the dashboard and API hosts (from
+    `config.dashboardUrl` and `config.apiUrl`), every domain of every site of the account (`<handle>.localhost` too
+    outside production), and allowed domains with their subdomains (`hostCovered` in `packages/core/src/util.ts`).
+    No Origin (servers, curl) goes through: the goal is that other websites can't show or sell the tours, not to
+    hide public availability. Origin `null` (sandboxed frames, such as the theme editor's preview) may read tours,
+    sessions and quotes but not hold seats or check out. Refusals are 403 with `details.reason = 'not-allowed'`; the
+    components then hide themselves and log the reason to the console once (`refused` in `embed/v1.js`).
+  - **Domains** are cleaned by `embedDomain` (scheme, path and port dropped; test names such as `.example` and
+    `.localhost` accepted, IP addresses not). Makana's own domains (`makana.marketing`, which would let every free
+    site sell the tours, and makanamarketing.com) and the account's own site domains are refused with a reason.
+  - **Partner credit**: an allowed domain can name a reseller partner. Checkout from it sends `partnerId` to
+    `placeOrder`, so the order gets the partner, its commission, and the reseller's per-tour blocks and seat caps; the
+    customer's source is "<partner> (embed)". Only an **active** reseller is credited; a paused or pending one leaves
+    the site allowed but the order uncredited (the dialog says "not credited until active").
+  - **Caching**: booking responses carry `Vary: Origin`, so a cached tour (its details are `max-age=60`) is never
+    handed from an allowed site to a refused one. A guest's browser may keep showing the calendar for up to a
+    minute after a domain is removed; holds and checkout are refused at once.
+  - **The script tag shows the real URL**, `${API_URL}/v1/embed.js` with `data-account`, not the mockup's
+    `embed.makanamarketing.com/v1.js`, which doesn't exist. The tour editor's "Booking button for other sites"
+    snippet (`TourTabs.tsx`) was fixed the same way.
+  - **Snippets and preview** use the site's tours: own tours before resold ones, most reviewed first (Turtle Canyon
+    and Sunset Sail in the sample, as in the mockup). The preview loads the real script into the dashboard with
+    `?preview=1`, so checkout is off there. The tour grid and cart are labelled Planned with no Copy button (#55).
+  - The seed allows `halekaihotel.example` (Halekai Hotel) and `alohaconcierge.example` (Aloha Concierge), made-up
+    domains, as the mockup lists them. The mockup's `kaioceanhawaii.com` row shows as a Makana site instead.
+  - **Testing locally**: serve a page on another host name such as `http://hotel.localhost:5203` (Chrome resolves
+    `*.localhost`) with the script tag from the tab, and allow `hotel.localhost`.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

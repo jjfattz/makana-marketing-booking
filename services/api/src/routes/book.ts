@@ -10,7 +10,8 @@
  *   DELETE /v1/book/:account/holds/:id
  *   POST   /v1/book/:account/checkout               pays and places the order through placeOrder
  *
- * :account is the account id or handle, :tour the tour id or slug.
+ * :account is the account id or handle, :tour the tour id or slug. Every route checks the page's Origin against the
+ * business's Makana sites and its allowed sites (embedAccess, #19), and checkout credits an allowed site's reseller.
  */
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -26,6 +27,7 @@ import {
   ticketsOf,
   time12,
   fmtDay,
+  hostCovered,
   z,
   type Account,
   type AccountSettings,
@@ -34,6 +36,7 @@ import {
   type Customer,
   type Guest,
   type Order,
+  type Partner,
   type Question,
   type Site,
   type Ticket,
@@ -154,6 +157,12 @@ export function bookRoutes(p: Platform) {
   const payLimit = limiter(10, 10 * 60_000);
 
   r.use('/v1/book/*', cors({ origin: '*', allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'], allowHeaders: ['content-type'], maxAge: 600 }));
+  // Answers depend on the page's Origin (allowed sites, embedAccess), so caches keep one copy per origin: a tour's
+  // details cached for an allowed site must never be handed to a refused one.
+  r.use('/v1/book/*', async (c, next) => {
+    await next();
+    c.res.headers.append('vary', 'Origin');
+  });
 
   /** The booking components. Hosted sites load it with ?account=…&site=…; other sites use data-account on the tag. */
   r.get('/v1/embed.js', (c) =>
@@ -170,6 +179,47 @@ export function bookRoutes(p: Platform) {
     if (!acct || acct.status !== 'active') throw notFound('This business isn’t taking online bookings');
     return acct;
   }
+  const hostOf = (url: string) => {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  };
+  /**
+   * Where the components may run (#19). Browsers send Origin with every request the components make from a page on
+   * another site, so the check is on that. Allowed: the dashboard and the API's own pages (/pay, /b, theme previews),
+   * every host of the account's Makana sites (and <handle>.localhost outside production), and the domains in
+   * Websites → Embeds → Allowed sites, subdomains included. Anything else gets a 403 with `reason: 'not-allowed'`,
+   * and the components hide themselves (embed/v1.js).
+   *
+   * A request with no Origin (a server, curl) isn't a component on someone's page and goes through: the point is that
+   * other websites can't show or sell a business's tours, not to hide its public availability. Origin "null" comes
+   * from sandboxed frames such as the theme editor's preview: it may read (`read`: tours, sessions, quotes, releasing a
+   * hold) but not hold seats or check out (`book`).
+   *
+   * Returns the reseller partner to credit: the allowed domain's partner, longest matching domain first.
+   */
+  async function embedAccess(c: Context, acct: Account, mode: 'read' | 'book'): Promise<{ partnerId: string }> {
+    const origin = c.req.header('origin');
+    if (!origin) return { partnerId: '' };
+    const refuse = (where: string) =>
+      new HttpError(403, `${acct.name} hasn’t allowed its booking components on ${where}. The business can add the site under Websites → Embeds → Allowed sites.`, { reason: 'not-allowed' });
+    if (origin === 'null') {
+      if (mode === 'read') return { partnerId: '' };
+      throw refuse('this page');
+    }
+    const host = hostOf(origin);
+    if (!host) throw refuse('this page');
+    if (host === hostOf(p.config.dashboardUrl) || host === hostOf(p.config.apiUrl)) return { partnerId: '' };
+    const [settings, sites] = await Promise.all([settingsOf(p, acct.id), p.db.list<Site>(P.sites(acct.id))]);
+    const local = p.config.env !== 'prod';
+    if (sites.some((s) => s.domains.some((d) => hostCovered(host, d.host)) || (local && host === `${s.handle}.localhost`))) return { partnerId: '' };
+    const hit = settings.embeds.allowed.filter((x) => hostCovered(host, x.domain)).sort((x, y) => y.domain.length - x.domain.length)[0];
+    if (!hit) throw refuse(host);
+    return { partnerId: hit.partnerId };
+  }
+
   async function siteFor(a: string, ref: string): Promise<Site | null> {
     const id = clean(ref);
     return id ? await p.db.get<Site>(P.site(a, id)) : null;
@@ -224,6 +274,7 @@ export function bookRoutes(p: Platform) {
   /** Everything the booking flow needs to know about a tour. */
   r.get('/v1/book/:acct/tours/:tour', async (c) => {
     const acct = await accountFor(c.req.param('acct'));
+    await embedAccess(c, acct, 'read');
     const site = await siteFor(acct.id, c.req.query('site') ?? '');
     const tour = await tourFor(acct.id, c.req.param('tour'), site);
     const [settings, addonLib] = await Promise.all([settingsOf(p, acct.id), p.db.list<Addon>(P.addons(acct.id))]);
@@ -277,6 +328,7 @@ export function bookRoutes(p: Platform) {
   /** Open sessions for a tour: seats left and the price of the first ticket, for the calendar. */
   r.get('/v1/book/:acct/tours/:tour/sessions', async (c) => {
     const acct = await accountFor(c.req.param('acct'));
+    await embedAccess(c, acct, 'read');
     const site = await siteFor(acct.id, c.req.query('site') ?? '');
     const tour = await tourFor(acct.id, c.req.param('tour'), site);
     const today = todayFor(acct);
@@ -305,6 +357,7 @@ export function bookRoutes(p: Platform) {
   r.post('/v1/book/:acct/quote', async (c) => {
     if (!quoteLimit(clientIp(c.req.header('x-forwarded-for')))) return c.json({ error: { message: 'Too many requests. Wait a moment and try again.' } }, 429);
     const acct = await accountFor(c.req.param('acct'));
+    await embedAccess(c, acct, 'read');
     const b = await read(c, QuoteIn);
     const site = await siteFor(acct.id, b.site);
     const tour = await tourFor(acct.id, b.tour, site);
@@ -345,6 +398,7 @@ export function bookRoutes(p: Platform) {
   r.post('/v1/book/:acct/holds', async (c) => {
     if (!holdLimit(clientIp(c.req.header('x-forwarded-for')))) return c.json({ error: { message: 'Too many requests. Wait a few minutes and try again.' } }, 429);
     const acct = await accountFor(c.req.param('acct'));
+    await embedAccess(c, acct, 'book');
     const b = await read(c, HoldIn);
     const site = await siteFor(acct.id, b.site);
     const tour = await tourFor(acct.id, b.tour, site);
@@ -363,6 +417,7 @@ export function bookRoutes(p: Platform) {
   });
   r.delete('/v1/book/:acct/holds/:id', async (c) => {
     const acct = await accountFor(c.req.param('acct'));
+    await embedAccess(c, acct, 'read');
     if (holdId.safeParse(c.req.param('id')).success) await p.db.delete(P.hold(acct.id, c.req.param('id'))).catch(() => undefined);
     return c.body(null, 204);
   });
@@ -372,6 +427,7 @@ export function bookRoutes(p: Platform) {
     const ip = clientIp(c.req.header('x-forwarded-for'));
     if (!payLimit(ip)) return c.json({ error: { message: 'Too many attempts. Wait a few minutes and try again.' } }, 429);
     const acct = await accountFor(c.req.param('acct'));
+    const access = await embedAccess(c, acct, 'book');
     const b = await read(c, CheckoutIn);
     const site = await siteFor(acct.id, b.site);
     const tour = await tourFor(acct.id, b.tour, site);
@@ -413,7 +469,11 @@ export function bookRoutes(p: Platform) {
     if (b.pickup && tour.offerPickup && !tour.pickups.some((x) => x.name === b.pickup)) problems.push('Choose a pickup from the list');
     if (problems.length) throw badRequest(problems.join('. '));
 
-    const source = site ? primaryDomain(site) : (() => {
+    // An allowed site credited to a reseller (#19): the order carries the partner, so its commission and the
+    // reseller's seat caps and blocks apply (placeOrder). Only an active reseller is credited.
+    const credited = access.partnerId ? await p.db.get<Partner>(P.partner(acct.id, access.partnerId)) : null;
+    const partner = credited?.kind === 'reseller' && credited.status === 'active' ? credited : null;
+    const source = partner ? `${partner.name} (embed)` : site ? primaryDomain(site) : (() => {
       try {
         return new URL(c.req.header('origin') ?? '').host || 'Website embed';
       } catch {
@@ -427,6 +487,7 @@ export function bookRoutes(p: Platform) {
       customer,
       channel: site ? 'website' : 'embed',
       siteId: site?.id,
+      partnerId: partner?.id,
       landing: b.landing,
       utm: b.utm,
       device: deviceOf(c.req.header('user-agent') ?? ''),

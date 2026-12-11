@@ -1,7 +1,7 @@
 /** The tour editor's other tabs and header dialogs: pricing, add-ons, questions, rules, policies, pages & SEO, resale; preview, duplicate, publish. */
 import { useState, type ReactNode } from 'react';
 import type { AccountSettings, Addon, Partner, Question, Redirect, Site, Ticket, Tour } from '@makana/core';
-import { api, get } from '../api.ts';
+import { API_URL, api, get } from '../api.ts';
 import { Btn, Callout, Card, Empty, Field, Icon, Modal, Pill, Seg, Switch, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 import { useAcct } from '../shared.tsx';
 import { Check, Dl, Opt, Stepper, Table, ToggleRow, copyText, useBusy } from '../kit.tsx';
@@ -1271,7 +1271,8 @@ export function ChannelsTab({ ed }: { ed: Ed }) {
       toast((e as Error).message, 'alert');
     }
   };
-  const embed = `<script src="https://embed.makanamarketing.com/v1.js" async></script>\n<makana-book tour="${t.slug}" account="${acct.account.handle}"></makana-book>`;
+  // The real components script (services/api/src/embed/v1.js); it only loads on sites allowed in Websites → Embeds (#19).
+  const embed = `<script src="${API_URL}/v1/embed.js" data-account="${acct.account.handle}" async></script>\n<makana-book tour="${t.slug}"></makana-book>`;
   return (
     <div className="grid g-main-wide">
       <div className="stack">
@@ -1337,8 +1338,8 @@ export function ChannelsTab({ ed }: { ed: Ed }) {
             <button className="copy" type="button" onClick={() => copyText(embed, toast, 'Embed code copied')}>
               Copy
             </button>
-            &lt;<span className="k">script</span> src=<span className="s">"https://embed.makanamarketing.com/v1.js"</span> async&gt;&lt;/<span className="k">script</span>&gt;
-            {'\n'}&lt;<span className="k">makana-book</span> tour=<span className="s">"{t.slug}"</span> account=<span className="s">"{acct.account.handle}"</span>&gt;&lt;/<span className="k">makana-book</span>&gt;
+            &lt;<span className="k">script</span> src=<span className="s">"{API_URL}/v1/embed.js"</span> data-account=<span className="s">"{acct.account.handle}"</span> async&gt;&lt;/<span className="k">script</span>&gt;
+            {'\n'}&lt;<span className="k">makana-book</span> tour=<span className="s">"{t.slug}"</span>&gt;&lt;/<span className="k">makana-book</span>&gt;
           </div>
         </Card>
       </div>

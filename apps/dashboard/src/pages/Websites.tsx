@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { placeholderSvg } from '@makana/themes/placeholders';
 import { Crumbs, useAccount } from '../App.tsx';
-import { API_URL, api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteCard, type SiteDomain, type SiteStatus, type SiteTraffic, type SiteVisits, type Theme } from '../api.ts';
+import { API_URL, api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteCard, type SiteDomain, type SiteEmbeds, type SiteStatus, type SiteTraffic, type SiteVisits, type Theme } from '../api.ts';
 import { Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, IconBtn, Link, Loading, Modal, PageHead, Pill, PopMenu, Seg, Tabs, ago, bytes, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 import { Columns, Kpi, Table, ToggleRow, copyText, num, pct, plural, signedPct, usd } from '../kit.tsx';
 
@@ -175,7 +175,7 @@ function NewSite({ onClose, onCreated }: { onClose: () => void; onCreated: (s: S
 
 /* ---------- one site ---------- */
 
-type SiteTab = 'overview' | 'pages' | 'design' | 'menus' | 'domains' | 'publishing';
+type SiteTab = 'overview' | 'pages' | 'design' | 'menus' | 'domains' | 'embeds' | 'publishing';
 
 /** The address visitors reach today: the primary custom domain once it's live, else the free address. */
 export const liveHost = (s: Site) => (s.domains.find((d) => d.primary && d.status === 'active') ?? s.domains.find((d) => d.managed))?.host ?? s.url.replace(/^https?:\/\//, '');
@@ -248,6 +248,7 @@ export function SitePage({ siteId }: { siteId: string }) {
           ['design', 'Design'],
           ['menus', 'Menus'],
           ['domains', 'Domains & SSL'],
+          ['embeds', 'Embeds'],
           ['publishing', 'Publishing']
         ]}
       />
@@ -257,6 +258,7 @@ export function SitePage({ siteId }: { siteId: string }) {
         {tab === 'design' && <DesignTab site={s} onChange={site.reload} />}
         {tab === 'menus' && <MenusTab site={s} />}
         {tab === 'domains' && <DomainsTab site={s} onChange={site.reload} />}
+        {tab === 'embeds' && <EmbedsTab site={s} />}
         {tab === 'publishing' && <PublishingTab site={s} />}
       </div>
     </>
@@ -1520,6 +1522,216 @@ function AnalyticsCard({ site, onChange }: { site: Site; onChange: () => void })
         {(saved.ga4 || saved.metaPixel) && site.liveVersion == null ? ' The tags go live when you publish the site.' : ''}
       </p>
     </Card>
+  );
+}
+
+/* ---------- embeds ---------- */
+
+/**
+ * The site's Embeds tab (embeds() in mockup/assets/pages-sites.js, #19): the components script for any website, the
+ * components with copyable snippets, a live preview of the booking calendar, and the allowed sites
+ * (GET /sites/:s/embeds and /sites/:s/embeds/allowed in services/api/src/routes/sites.ts). Allowed sites belong to
+ * the account, so every site's tab shows the same list; the API refuses the components anywhere else (embedAccess in
+ * routes/book.ts) and they hide themselves (services/api/src/embed/v1.js). The tour grid and the cart aren't built
+ * yet, so they're labelled Planned and have no Copy button.
+ */
+function EmbedsTab({ site }: { site: Site }) {
+  const { acct, can } = useAccount();
+  const toast = useToast();
+  const run = useAction();
+  const confirm = useConfirm();
+  const edit = can('websites', 'full');
+  const url = `/accounts/${acct.account.id}/sites/${site.id}/embeds`;
+  const data = useLoad((sig) => get<SiteEmbeds>(url, sig), [url]);
+  const [view, setView] = useState<SiteEmbeds | null>(null);
+  const [adding, setAdding] = useState(false);
+  const e = view ?? data.data;
+  if (data.error) return <ErrorBox error={data.error} retry={data.reload} />;
+  if (!e) return <Loading />;
+  const [first, second] = [e.tours[0]?.slug ?? 'your-tour', (e.tours[1] ?? e.tours[0])?.slug ?? 'your-tour'];
+  const script = `<script src="${e.script}" data-account="${e.account}" async></script>`;
+  const items: { name: string; desc: string; code: string; html: ReactNode; planned?: boolean }[] = [
+    {
+      name: 'Booking calendar',
+      desc: 'Live availability and prices for one tour',
+      code: `<makana-calendar tour="${first}"></makana-calendar>`,
+      html: <>&lt;<span className="k">makana-calendar</span> tour=<span className="s">"{first}"</span>&gt;&lt;/<span className="k">makana-calendar</span>&gt;</>
+    },
+    {
+      name: 'Book button',
+      desc: 'Opens the booking flow in an overlay',
+      code: `<makana-book tour="${second}">Book now</makana-book>`,
+      html: <>&lt;<span className="k">makana-book</span> tour=<span className="s">"{second}"</span>&gt;Book now&lt;/<span className="k">makana-book</span>&gt;</>
+    },
+    {
+      name: 'Tour grid',
+      desc: 'Cards for a category or hand-picked tours',
+      code: '',
+      html: <>&lt;<span className="k">makana-tours</span> category=<span className="s">"snorkel-tours"</span> limit=<span className="s">"6"</span>&gt;&lt;/<span className="k">makana-tours</span>&gt;</>,
+      planned: true
+    },
+    { name: 'Cart', desc: 'Mini cart that follows the guest across pages', code: '', html: <>&lt;<span className="k">makana-cart</span>&gt;&lt;/<span className="k">makana-cart</span>&gt;</>, planned: true }
+  ];
+  const remove = async (domain: string) => {
+    const ok = await confirm({ title: `Stop allowing ${domain}?`, body: <p>Booking components on that site stop loading right away. Existing bookings aren’t affected.</p>, ok: 'Remove', danger: true });
+    if (!ok) return;
+    const next = await run(() => api<SiteEmbeds>('DELETE', `${url}/allowed/${encodeURIComponent(domain)}`), `${domain} removed`);
+    if (next) setView(next);
+  };
+  return (
+    <div className="grid g-main">
+      <div className="stack">
+        <Card title="1. Add the script once">
+          <p className="muted" style={{ fontSize: 13.5, marginBottom: 10 }}>
+            Works on any site: WordPress, Squarespace, a hotel’s site or plain HTML. Your Makana-hosted sites include it already.
+          </p>
+          <div className="code">
+            <button className="copy" type="button" onClick={() => copyText(script, toast)}>
+              Copy
+            </button>
+            &lt;<span className="k">script</span> src=<span className="s">"{e.script}"</span> data-account=<span className="s">"{e.account}"</span> async&gt;&lt;/<span className="k">script</span>&gt;
+          </div>
+        </Card>
+        <section className="card">
+          <div className="card-h">
+            <h2>2. Place components</h2>
+          </div>
+          <div className="card-b stack">
+            {items.map((x) => (
+              <div key={x.name}>
+                <b style={{ fontWeight: 600 }}>{x.name}</b> {x.planned && <Pill tone="mute">Planned</Pill>}
+                <p className="muted" style={{ fontSize: 13, margin: '2px 0 8px' }}>
+                  {x.desc}
+                  {x.planned ? '. Not available yet.' : ''}
+                </p>
+                <div className="code" style={x.planned ? { opacity: 0.55 } : undefined}>
+                  {!x.planned && (
+                    <button className="copy" type="button" onClick={() => copyText(x.code, toast)}>
+                      Copy
+                    </button>
+                  )}
+                  {x.html}
+                </div>
+              </div>
+            ))}
+            {!e.tours.length && <p className="muted" style={{ fontSize: 13 }}>This site sells no active tours yet. Put a tour’s slug in tour="…" once it does.</p>}
+          </div>
+        </section>
+      </div>
+      <div className="stack">
+        <Card title="Preview: booking calendar">
+          {e.tours[0] ? (
+            <CalendarPreview embeds={e} site={site} tour={e.tours[0].slug} />
+          ) : (
+            <p className="muted" style={{ fontSize: 13 }}>The preview shows here once the site sells an active tour.</p>
+          )}
+        </Card>
+        <Card title="Allowed sites">
+          <p className="muted" style={{ fontSize: 13, marginBottom: 10 }}>
+            Components only load on these domains.
+          </p>
+          {e.hosted.map((h) => (
+            <div className="row" key={h.site} style={{ padding: '6px 0', flexWrap: 'nowrap' }}>
+              <code style={{ flex: 1 }}>{h.host}</code>
+              <span className="muted" style={{ fontSize: 12.5 }}>Makana site</span>
+            </div>
+          ))}
+          {e.allowed.map((x) => (
+            <div className="row" key={x.domain} style={{ padding: '6px 0', flexWrap: 'nowrap' }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <code>{x.domain}</code>
+                {x.partnerId && (
+                  <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>
+                    Credited to {x.partner || 'a partner that was removed'}
+                  </span>
+                )}
+              </span>
+              {edit && <Btn size="sm" kind="ghost" icon="x" title={`Remove ${x.domain}`} onClick={() => remove(x.domain)} />}
+            </div>
+          ))}
+          {edit && (
+            <Btn size="sm" kind="ghost" icon="plus" onClick={() => setAdding(true)}>
+              Add domain
+            </Btn>
+          )}
+          <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>Subdomains are included. The list is shared by all your websites.</p>
+        </Card>
+      </div>
+      {adding && <AllowSite url={url} resellers={e.resellers} onClose={() => setAdding(false)} onDone={(next) => (setView(next), setAdding(false))} />}
+    </div>
+  );
+}
+
+/** Loads the components script once into the dashboard, in preview mode, so checkout stays off here. */
+function loadComponents(src: string) {
+  if (customElements.get('makana-calendar') || document.querySelector('script[data-makana-components]')) return;
+  const tag = document.createElement('script');
+  tag.src = `${src}?preview=1`;
+  tag.async = true;
+  tag.dataset.makanaComponents = '';
+  document.head.appendChild(tag);
+}
+
+/**
+ * The real <makana-calendar> for the site's first tour, in the site's theme colours: the same script and availability
+ * API a guest's page uses (the dashboard's origin is always allowed). Checkout is off in preview mode.
+ */
+function CalendarPreview({ embeds, site, tour }: { embeds: SiteEmbeds; site: Site; tour: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    loadComponents(embeds.script);
+    const cal = document.createElement('makana-calendar');
+    cal.setAttribute('account', embeds.account);
+    cal.setAttribute('site', site.id);
+    cal.setAttribute('tour', tour);
+    el.replaceChildren(cal);
+    return () => el.replaceChildren();
+  }, [embeds.script, embeds.account, site.id, tour]);
+  const colors = { '--pb': embeds.colors.brand, '--pa': embeds.colors.accent, '--mk-accent': embeds.colors.accent, '--mk-accent-text': '#fff' } as CSSProperties;
+  return <div ref={box} className="pv" style={{ boxShadow: 'none', border: '1px solid var(--line)', padding: 14, ...colors }} />;
+}
+
+/** "Allow another site" (allow-add in the mockup): a domain, and optionally the reseller partner its sales are credited to. */
+function AllowSite({ url, resellers, onClose, onDone }: { url: string; resellers: SiteEmbeds['resellers']; onClose: () => void; onDone: (e: SiteEmbeds) => void }) {
+  const run = useAction();
+  const [domain, setDomain] = useState('');
+  const [partner, setPartner] = useState('');
+  const [busy, setBusy] = useState(false);
+  const ok = domain.trim().includes('.') || domain.trim().toLowerCase() === 'localhost';
+  const go = async () => {
+    setBusy(true);
+    const next = await run(() => api<SiteEmbeds>('POST', `${url}/allowed`, { domain: domain.trim(), partnerId: partner }), 'Domain allowed · components load there now');
+    setBusy(false);
+    if (next) onDone(next);
+  };
+  return (
+    <Modal
+      title="Allow another site"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn kind="primary" busy={busy} disabled={!ok} onClick={go}>Allow</Btn>
+        </>
+      }
+    >
+      <Field label="Domain" hint="Subdomains are included, e.g. www.">
+        <input className="in" value={domain} placeholder="partner-site.com" autoFocus spellCheck={false} onChange={(ev) => setDomain(ev.target.value)} onKeyDown={(ev) => ev.key === 'Enter' && ok && go()} />
+      </Field>
+      <Field label="Partner" hint="Sales from this site are credited to the partner">
+        <select className="in" value={partner} onChange={(ev) => setPartner(ev.target.value)}>
+          <option value="">None (my own site)</option>
+          {resellers.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+              {r.status !== 'active' ? ` (${r.status}, not credited until active)` : ''}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </Modal>
   );
 }
 

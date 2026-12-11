@@ -428,6 +428,12 @@ for (const [kind, name, detail, contact, commission, terms, status, tours, selli
   await p.db.set(P.partner(a, id), { id, kind, name, detail, contact, email: `${contact.split(' ')[0]!.toLowerCase()}@${slug}.example`, commission, terms, status, tours, tourIds, selling, accountId: '', createdAt: kind === 'supplier' && status === 'active' ? '2026-02-12T20:00:00.000Z' : ago(60 * 24 * 180), updatedAt: ago(60 * 24 * 20) } satisfies Partner);
 }
 
+// The Embeds tab's allowed sites, as in the mockup (#19): the hotel and the activity desk sell from their own sites,
+// credited to them. Made-up .example domains, so nothing real can load the components.
+for (const [domain, partner] of [['halekaihotel.example', 'Halekai Hotel'], ['alohaconcierge.example', 'Aloha Concierge']] as const) {
+  await call(owner, 'POST', `${A}/sites/${main.site.id}/embeds/allowed`, { domain, partnerId: partnerId[partner] });
+}
+
 /* ---------- customers ---------- */
 
 type CustSpec = { key: string; name: string; email: string; phone: string; tags: string[]; source: string };
