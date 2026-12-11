@@ -41,3 +41,17 @@ test('private tours charge for guests over the included group, up to the maximum
   assert.equal(more.seats, 1, 'extra guests do not take another boat');
   assert.equal(more.sub, 145000 + 6 * 9500);
 });
+
+test('discounts: the bigger one wins, combinable ones stack, and never more than the tickets cost', async () => {
+  const { discountsFor } = await import('../src/calc.ts');
+  const line = { tourId: 't', source: 'own' as const, date: '2026-12-20', guests: 2, sub: 10000, add: 0, adjust: 0, fill: null };
+  const promo = { id: 'p', code: 'TEN', kind: 'pct' as const, value: 10, limit: null, perCustomer: null, uses: 0, from: '' as const, to: '' as const, applies: 'all' as const, tourIds: [], minSpend: 0, channels: { web: true, pos: true }, paused: false };
+  const auto = { id: 'a', name: 'Ahead', kind: 'pct' as const, value: 20, cond: 'lead' as const, n: 5, applies: 'all' as const, tourIds: [], combine: false, on: true };
+  const o = { today: '2026-12-10', firstOrder: null };
+  assert.deepEqual(discountsFor([line], { ...o, promo, autos: [auto] }).discounts.map((d) => d.amount), [2000], 'the automatic discount saves more');
+  assert.deepEqual(discountsFor([line], { ...o, promo, autos: [{ ...auto, combine: true }] }).discounts.map((d) => d.amount), [2000, 1000]);
+  assert.deepEqual(discountsFor([line], { ...o, promo, autos: [{ ...auto, value: 5 }] }).discounts.map((d) => d.kind), ['promo']);
+  const huge = discountsFor([line], { ...o, promo: { ...promo, kind: 'order', value: 9000 }, autos: [{ ...auto, combine: true, kind: 'amount', value: 5000 }] });
+  assert.equal(huge.amount, 10000, 'capped at the tickets');
+  assert.deepEqual(huge.discounts.map((d) => d.amount), [5000, 5000]);
+});

@@ -262,7 +262,12 @@ export const Order = z.object({
   paid: z.number().int().default(0),
   refunded: z.number().int().default(0),
   depositPct: z.number().default(0),
+  /** The promo code used, if any. */
   promo: z.string().default(''),
+  /** Each discount on the order (promo code, automatic discounts); they add up to totals.discount. */
+  discounts: z.array(z.object({ kind: z.enum(['promo', 'auto']), id: z.string(), name: z.string(), code: z.string().default(''), amount: z.number().int() })).default([]),
+  /** Gift cards redeemed as payment (included in paid), and how much of each went back to the card in refunds. */
+  giftcards: z.array(z.object({ id: z.string(), code: z.string(), amount: z.number().int(), returned: z.number().int().default(0) })).default([]),
   /** Payment link and the seat hold that goes with it. */
   payLink: z
     .object({ token: z.string(), url: z.string(), sentAt: isoDate, holdUntil: isoDate, expiresAt: isoDate, openedAt: isoDate.optional(), device: z.string().optional(), expiredNoticeAt: isoDate.optional() })

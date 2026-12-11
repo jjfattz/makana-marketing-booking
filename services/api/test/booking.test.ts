@@ -324,3 +324,237 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   const hq = await call('GET', '/v1/hq/overview', staff);
   assert.equal(hq.json.accounts, 2);
 });
+
+/* ---------- discounts and gift cards ---------- */
+
+// A later day with the regular schedule, so these tests don't run into the seats sold above.
+const DDAY = addDays(DAY, 6);
+const dline = (time: string, tickets: Record<string, number>) => ({ tourId, date: DDAY, time, tickets });
+/** Tickets, harbor fee ($3 a guest) and GET after a discount. */
+const expectTotal = (sub: number, guests: number, discount: number) => {
+  const base = sub + 300 * guests - discount;
+  return base + Math.round(base * 0.04712);
+};
+
+test('promo codes: applied in quotes and orders, counted, and refused when they can’t be used', async () => {
+  const today = dayIn('Pacific/Honolulu');
+  const mk = async (b: object) => {
+    const r = await call('POST', `${A}/promos`, owner, b);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    return r.json;
+  };
+  const save = await mk({ code: 'SAVE10', kind: 'pct', value: 10 });
+  await mk({ code: 'ONCE5', kind: 'order', value: 500, limit: 1 });
+  await mk({ code: 'OLD', kind: 'pct', value: 50, to: addDays(today, -1) });
+  await mk({ code: 'LATER', kind: 'pct', value: 50, from: addDays(today, 3) });
+  await mk({ code: 'WEBONLY', kind: 'pct', value: 20, channels: { web: true, pos: false } });
+  await mk({ code: 'OTHERTOUR', kind: 'pct', value: 20, applies: 'tours', tourIds: ['nope'] });
+  await mk({ code: 'BIGSPEND', kind: 'pct', value: 20, minSpend: 50000 });
+  await mk({ code: 'PERHEAD', kind: 'guest', value: 500 });
+  await mk({ code: 'JUSTONE', kind: 'pct', value: 5, perCustomer: 1 });
+  await mk({ code: 'NAPPING', kind: 'pct', value: 5, paused: true });
+
+  // Quotes: typed in any case; 10% of the tickets, never of the harbor fee; tax after the discount.
+  const q = await call('POST', `${A}/quote`, owner, { lines: [dline('08:00', { adult: 2 })], promo: ' save10 ' });
+  assert.equal(q.status, 200, JSON.stringify(q.json));
+  assert.equal(q.json.promo, 'SAVE10');
+  assert.equal(q.json.promoError, '');
+  assert.deepEqual(q.json.discounts.map((d: any) => [d.kind, d.name, d.amount]), [['promo', 'Promo code SAVE10', 1780]]);
+  assert.equal(q.json.totals.discount, 1780);
+  assert.equal(q.json.totals.total, expectTotal(17800, 2, 1780));
+
+  // Codes that can't be used still price the cart, with the reason.
+  const why = async (code: string, tickets: Record<string, number> = { adult: 2 }) => (await call('POST', `${A}/quote`, owner, { lines: [dline('08:00', tickets)], promo: code })).json;
+  assert.match((await why('NOPE')).promoError, /isn’t a valid promo code/);
+  assert.match((await why('OLD')).promoError, /expired/);
+  assert.match((await why('LATER')).promoError, /starts on/);
+  assert.match((await why('WEBONLY')).promoError, /point of sale/);
+  assert.match((await why('OTHERTOUR')).promoError, /doesn’t apply/);
+  assert.match((await why('BIGSPEND')).promoError, /\$500 or more/);
+  assert.match((await why('NAPPING')).promoError, /paused/);
+  assert.equal((await why('NOPE')).totals.discount, 0);
+  assert.equal((await why('PERHEAD', { adult: 2, child: 1 })).totals.discount, 1500, '$5 for each of 3 guests');
+
+  // Orders: the discount is its own line, the code is counted, and a bad code fails the order.
+  const cust = { name: 'Rosa Diaz', email: 'rosa@example.com' };
+  const r = await call('POST', `${A}/orders`, owner, { customer: cust, lines: [dline('08:00', { adult: 2 })], pay: 'cash', promo: 'save10' });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const o = r.json.order;
+  assert.equal(o.promo, 'SAVE10');
+  assert.equal(o.totals.discount, 1780);
+  assert.equal(o.totals.total, expectTotal(17800, 2, 1780));
+  assert.equal(o.paid, o.totals.total);
+  assert.deepEqual(o.discounts.map((d: any) => [d.code, d.amount]), [['SAVE10', 1780]]);
+  assert.ok(o.timeline.some((t: any) => /Promo code SAVE10 · −\$17\.80/.test(t.text)));
+  assert.equal((await call('GET', `${A}/promos`, owner)).json.find((x: any) => x.id === save.id).uses, 1);
+  const bad = await call('POST', `${A}/orders`, owner, { customer: cust, lines: [dline('08:00', { adult: 1 })], pay: 'cash', promo: 'OLD' });
+  assert.equal(bad.status, 400);
+  assert.match(bad.json.error.message, /expired/);
+
+  // Usage limits: total uses and uses per customer.
+  assert.equal((await call('POST', `${A}/orders`, owner, { customer: { name: 'First Use' }, lines: [dline('08:00', { adult: 1 })], pay: 'cash', promo: 'ONCE5' })).status, 201);
+  const used = await call('POST', `${A}/orders`, owner, { customer: { name: 'Second Use' }, lines: [dline('08:00', { adult: 1 })], pay: 'cash', promo: 'ONCE5' });
+  assert.equal(used.status, 400);
+  assert.match(used.json.error.message, /used up/);
+  assert.equal((await call('GET', `${A}/promos`, owner)).json.find((x: any) => x.code === 'ONCE5').status, 'Expired');
+  assert.equal((await call('POST', `${A}/orders`, owner, { customer: cust, lines: [dline('08:00', { adult: 1 })], pay: 'cash', promo: 'JUSTONE' })).status, 201);
+  const again = await call('POST', `${A}/orders`, owner, { customer: cust, lines: [dline('08:00', { adult: 1 })], pay: 'cash', promo: 'JUSTONE' });
+  assert.equal(again.status, 400);
+  assert.match(again.json.error.message, /already used by this customer/);
+
+  // A declined card doesn't use up the code.
+  const before = (await call('GET', `${A}/promos`, owner)).json.find((x: any) => x.code === 'SAVE10').uses;
+  const declined = await call('POST', `${A}/orders`, owner, { customer: cust, lines: [dline('08:00', { adult: 1 })], pay: 'card', card: { ...CARD, number: '4000 0000 0000 0002' }, promo: 'SAVE10' });
+  assert.equal(declined.status, 402);
+  assert.equal((await call('GET', `${A}/promos`, owner)).json.find((x: any) => x.code === 'SAVE10').uses, before);
+});
+
+test('discounts: cancelling refunds what was paid, rescheduling keeps the discount, and the receipt lists it', async () => {
+  const r = await call('POST', `${A}/orders`, owner, { customer: { name: 'Ivy Chen', email: 'ivy@example.com' }, lines: [dline('08:00', { adult: 2 }), dline('11:00', { adult: 2 })], pay: 'card', card: CARD, promo: 'SAVE10' });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const o = r.json.order;
+  assert.equal(o.totals.discount, 3560);
+  // Rescheduling one booking keeps the discount on the order.
+  const moved = await call('POST', `${A}/bookings/${r.json.bookings[1].id}/reschedule`, owner, { date: DDAY, time: '14:00', notify: false });
+  assert.equal(moved.status, 200, JSON.stringify(moved.json));
+  assert.equal(moved.json.order.totals.discount, 3560);
+  assert.equal(moved.json.order.totals.total, o.totals.total);
+  // Cancelling one of two equal bookings refunds half of what was paid, not half of the undiscounted price.
+  const preview = await call('GET', `${A}/orders/${o.id}/cancel-preview?ids=${r.json.bookings[0].id}`, owner);
+  assert.equal(preview.json.full, Math.round(o.paid / 2));
+  const receipt = await call('POST', `${A}/orders/${o.id}/receipt`, owner, { to: 'ivy@example.com' });
+  assert.equal(receipt.status, 200);
+  assert.match(p.mailer.sent.at(-1)!.text, /Promo code SAVE10: −\$35\.60/);
+  // The payment link page shows it too.
+  const link = await call('POST', `${A}/orders`, owner, { customer: { name: 'Ivy Chen', email: 'ivy@example.com' }, lines: [dline('08:00', { adult: 1 })], pay: 'link', promo: 'SAVE10' });
+  const page = await call('GET', new URL(link.json.order.payLink.url).pathname, '');
+  assert.match(page.text, /Promo code SAVE10/);
+});
+
+test('automatic discounts: matching conditions, the bigger discount wins unless it combines with codes', async () => {
+  const mk = async (b: object) => {
+    const r = await call('POST', `${A}/auto-discounts`, owner, b);
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    return r.json;
+  };
+  const quote = async (b: object) => {
+    const r = await call('POST', `${A}/quote`, owner, b);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return r.json;
+  };
+  // Booked 5+ days ahead: DDAY is 9 days out, DAY only 3.
+  const ahead = await mk({ name: 'Book ahead', kind: 'pct', value: 15, cond: 'lead', n: 5 });
+  let q = await quote({ lines: [dline('08:00', { adult: 2 })] });
+  assert.deepEqual(q.discounts.map((d: any) => [d.kind, d.name, d.amount]), [['auto', 'Book ahead', 2670]]);
+  assert.equal((await quote({ lines: [line('08:00', { adult: 2 })] })).totals.discount, 0, 'too close to departure');
+
+  // A smaller promo code loses to it and says so; the order is placed without the code.
+  q = await quote({ lines: [dline('08:00', { adult: 2 })], promo: 'SAVE10' });
+  assert.equal(q.promo, '');
+  assert.equal(q.promoError, '');
+  assert.match(q.promoNote, /Book ahead saves more/);
+  assert.equal(q.totals.discount, 2670);
+  const r = await call('POST', `${A}/orders`, owner, { customer: { name: 'Omar Haddad' }, lines: [dline('08:00', { adult: 2 })], pay: 'cash', promo: 'SAVE10' });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(r.json.order.promo, '');
+  assert.equal(r.json.order.totals.discount, 2670);
+  assert.equal((await call('GET', `${A}/auto-discounts`, owner)).json.find((x: any) => x.id === ahead.id).used, 1);
+
+  // When it combines with codes, both apply.
+  await call('PATCH', `${A}/auto-discounts/${ahead.id}`, owner, { combine: true });
+  q = await quote({ lines: [dline('08:00', { adult: 2 })], promo: 'SAVE10' });
+  assert.deepEqual(q.discounts.map((d: any) => d.amount), [2670, 1780]);
+  assert.equal(q.totals.total, expectTotal(17800, 2, 4450));
+  await call('PATCH', `${A}/auto-discounts/${ahead.id}`, owner, { on: false });
+
+  // Group size, more than one tour, first booking.
+  const group = await mk({ name: 'Groups of 4+', kind: 'pct', value: 10, cond: 'group', n: 4 });
+  assert.equal((await quote({ lines: [dline('08:00', { adult: 3 })] })).totals.discount, 0);
+  assert.equal((await quote({ lines: [dline('08:00', { adult: 4 })] })).totals.discount, 3560);
+  await call('PATCH', `${A}/auto-discounts/${group.id}`, owner, { on: false });
+  const multi = await mk({ name: 'Second tour', kind: 'amount', value: 2000, cond: 'multi', n: 2 });
+  assert.equal((await quote({ lines: [dline('08:00', { adult: 1 })] })).totals.discount, 0);
+  assert.equal((await quote({ lines: [dline('08:00', { adult: 1 }), dline('11:00', { adult: 1 })] })).totals.discount, 2000);
+  await call('PATCH', `${A}/auto-discounts/${multi.id}`, owner, { on: false });
+  const first = await mk({ name: 'Welcome', kind: 'pct', value: 5, cond: 'first' });
+  const fresh = await call('POST', `${A}/customers`, owner, { name: 'Brand New', email: 'new@example.com' });
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.json));
+  const repeat = (await call('GET', `${A}/customers?q=rosa`, owner)).json.rows[0];
+  assert.equal((await quote({ lines: [dline('08:00', { adult: 2 })], customerId: fresh.json.id })).totals.discount, 890);
+  assert.equal((await quote({ lines: [dline('08:00', { adult: 2 })], customerId: repeat.id })).totals.discount, 0, 'Rosa has ordered before');
+  assert.equal((await quote({ lines: [dline('08:00', { adult: 2 })] })).totals.discount, 0, 'no customer yet');
+  for (const x of [ahead, group, multi, first]) await call('DELETE', `${A}/auto-discounts/${x.id}`, owner);
+});
+
+test('gift cards pay for orders: balances go down, a declined card leaves them alone, refunds put money back', async () => {
+  const issue = async (amount: number) => {
+    const r = await call('POST', `${A}/gift-cards`, owner, { amount, recipient: 'Gift Test', send: false });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    return r.json;
+  };
+  const card = async (id: string) => (await call('GET', `${A}/gift-cards`, owner)).json.rows.find((g: any) => g.id === id);
+  const small = await issue(5000);
+  const sub = 2 * 8900;
+  const total = expectTotal(sub, 2, 0);
+
+  // Quotes show what the card covers and what's still due; codes can be typed loosely.
+  const q = await call('POST', `${A}/quote`, owner, { lines: [dline('08:00', { adult: 2 })], giftCards: [small.code.toLowerCase().replace('-', ' ')] });
+  assert.deepEqual(q.json.giftcards.map((g: any) => [g.amount, g.balance]), [[5000, 5000]]);
+  assert.equal(q.json.due, total - 5000);
+  assert.match((await call('POST', `${A}/quote`, owner, { lines: [dline('08:00', { adult: 2 })], giftCards: ['ZZZZ-ZZZZ'] })).json.giftError, /isn’t a gift card code/);
+
+  // Part gift card, part cash.
+  const r = await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 2 })], pay: 'cash', giftCards: [small.code] });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(r.json.order.status, 'paid');
+  assert.equal(r.json.order.paid, total);
+  assert.equal(r.json.order.method, 'Gift card + Cash');
+  assert.deepEqual(r.json.order.giftcards.map((g: any) => [g.code, g.amount]), [[small.code, 5000]]);
+  const used = await card(small.id);
+  assert.equal(used.balance, 0);
+  assert.equal(used.status, 'Used');
+  assert.equal(used.history.at(-1).text, `Used on order #${r.json.order.id}`);
+  const empty = await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 1 })], pay: 'cash', giftCards: [small.code] });
+  assert.equal(empty.status, 400);
+  assert.match(empty.json.error.message, /no balance left/);
+
+  // A card that covers everything: paid, no payment link needed.
+  const big = await issue(100000);
+  const full = await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 2 })], pay: 'link', giftCards: [big.code] });
+  assert.equal(full.status, 201, JSON.stringify(full.json));
+  assert.equal(full.json.order.status, 'paid');
+  assert.equal(full.json.order.method, 'Gift card');
+  assert.equal(full.json.order.payLink, null);
+  assert.equal((await card(big.id)).balance, 100000 - total);
+
+  // Gift card plus a card charge: a declined card leaves the gift card untouched.
+  const mid = await issue(3000);
+  const declined = await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 2 })], pay: 'card', card: { ...CARD, number: '4000 0000 0000 0002' }, giftCards: [mid.code] });
+  assert.equal(declined.status, 402);
+  assert.equal((await card(mid.id)).balance, 3000);
+  const fake = p.payments as unknown as { charges: { amount: number }[]; refunds: { amount: number }[] };
+  const mixed = await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 2 })], pay: 'card', card: CARD, giftCards: [mid.code] });
+  assert.equal(mixed.status, 201, JSON.stringify(mixed.json));
+  assert.equal(fake.charges.at(-1)!.amount, total - 3000, 'the card pays only what the gift card doesn’t');
+  assert.match(mixed.json.order.method, /^Gift card \+ Card \(MOTO\)/);
+  assert.equal((await card(mid.id)).balance, 0);
+
+  // Refunding everything: the card gets its part back, the gift card gets the rest.
+  const refund = await call('POST', `${A}/orders/${mixed.json.order.id}/refund`, owner, { amount: total, reason: 'Customer request', notify: false });
+  assert.equal(refund.status, 200, JSON.stringify(refund.json));
+  assert.equal(fake.refunds.at(-1)!.amount, total - 3000);
+  assert.equal((await card(mid.id)).balance, 3000);
+  assert.equal(refund.json.giftcards[0].returned, 3000);
+  assert.match(refund.json.timeline.at(-1).text, /to the card, \$30\.00 to gift card •••• /);
+
+  // Disabled and expired cards, and gift cards turned off in settings.
+  await call('PATCH', `${A}/gift-cards/${mid.id}`, owner, { disabled: true });
+  assert.match((await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 1 })], pay: 'cash', giftCards: [mid.code] })).json.error.message, /disabled/);
+  await call('PATCH', `${A}/gift-cards/${big.id}`, owner, { expiresAt: addDays(dayIn('Pacific/Honolulu'), -1) });
+  assert.match((await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 1 })], pay: 'cash', giftCards: [big.code] })).json.error.message, /expired/);
+  await call('PATCH', `${A}/gift-cards/${big.id}`, owner, { expiresAt: addDays(dayIn('Pacific/Honolulu'), 30) });
+  const s = (await call('GET', `${A}/settings`, owner)).json.settings;
+  await call('PATCH', `${A}/settings`, owner, { payments: { ...s.payments, methods: { ...s.payments.methods, giftcards: false } } });
+  assert.match((await call('POST', `${A}/orders`, owner, { customer: { name: 'Gia Russo' }, lines: [dline('08:00', { adult: 1 })], pay: 'cash', giftCards: [big.code] })).json.error.message, /aren’t accepted/);
+  await call('PATCH', `${A}/settings`, owner, { payments: s.payments });
+});
