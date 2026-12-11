@@ -156,7 +156,7 @@
 
   /* ---------------- Sign in (email one-time code) ---------------- */
   const auth = { step: 'email', email: '' };
-  const art = (title) => `<div class="auth-art">${MK.scene('sunset')}<a class="brand" href="#login" style="padding:0">${MK.logo()}<span class="brand-name" style="color:#fff">Makana<small>Booking & sites</small></span></a><p class="q">${title}</p></div>`;
+  const art = (title) => `<div class="auth-art">${MK.scene('sunset')}<a href="#login">${MK.logoFull(true)}</a><p class="q">${title}</p></div>`;
   R.login = {
     bare: true, title: 'Sign in',
     render() {
@@ -197,9 +197,9 @@
   R['request-access'] = {
     bare: true, title: 'Request access',
     render() {
-      if (MK.ui.reqSent) return `<div class="req-wrap"><a class="brand" href="#login" style="padding:0;margin-bottom:40px">${MK.logo()}<span class="brand-name">Makana</span></a>
+      if (MK.ui.reqSent) return `<div class="req-wrap"><a href="#login" style="display:inline-block;margin-bottom:32px">${MK.logoFull(false, 'sm')}</a>
         <div class="card pad stack" style="max-width:520px"><span class="ico-tile t-ok" style="width:48px;height:48px">${icon('okc', 'lg')}</span><h1>Thanks, we’ve got it</h1><p class="muted">Someone from Makana will review your request within one business day. When it’s approved you’ll get an email with a sign-in code, and your workspace will be ready with a free website address.</p><div class="row">${btn('Back to sign in', { href: '#login', icon: 'chevl' })}<a class="btn ghost" href="#hq-requests" data-act="req-peek">See it in Makana HQ</a></div></div></div>`;
-      return `<div class="req-wrap"><a class="brand" href="#login" style="padding:0;margin-bottom:32px">${MK.logo()}<span class="brand-name">Makana<small>Booking & sites</small></span></a>
+      return `<div class="req-wrap"><a href="#login" style="display:inline-block;margin-bottom:24px">${MK.logoFull(false, 'sm')}</a>
         <h1 style="font-size:clamp(28px,3.4vw,40px)">Request a Makana account</h1><p class="muted" style="margin:8px 0 24px;font-size:15.5px;max-width:60ch">Tell us about your business. We set up every account by hand so your tours, payments and website are right from day one.</p>
         <form class="card pad stack" id="req-form">
           <div><div class="lbl" style="margin-bottom:8px">You are</div><div class="choice">${[['Operator', 'I run my own tours'], ['Reseller', 'I sell others’ tours'], ['Operator + reseller', 'Both']].map(([a, b], i) => `<label class="opt ${i === 0 ? 'on' : ''}"><input type="radio" name="rtype" value="${a}"${i === 0 ? ' checked' : ''}><span><b>${a}</b><span>${b}</span></span></label>`).join('')}</div></div>

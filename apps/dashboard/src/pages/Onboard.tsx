@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react';
 import type { AccountSettings, Site, Tour } from '@makana/core';
 import { api, get } from '../api.ts';
-import { Btn, Field, Icon, Link, Loading, Logo, useLoad, useRoute, useToast } from '../ui.tsx';
+import { Btn, Field, Icon, Link, Loading, Logo, LogoFull, useLoad, useRoute, useToast } from '../ui.tsx';
 import { useAcct, useMe } from '../shared.tsx';
 import { Meter } from '../kit.tsx';
 
@@ -37,11 +37,8 @@ export function RequestAccess() {
   if (sent)
     return (
       <div className="req-wrap">
-        <Link to="/login" cls="brand">
-          <span className="row tight" style={{ marginBottom: 40 }}>
-            <Logo />
-            <span className="brand-name">Makana</span>
-          </span>
+        <Link to="/login" style={{ display: 'inline-block', marginBottom: 32 }}>
+          <LogoFull cls="sm" />
         </Link>
         <div className="card pad stack" style={{ maxWidth: 520 }}>
           <span className="ico-tile t-ok" style={{ width: 48, height: 48 }}>
@@ -60,13 +57,8 @@ export function RequestAccess() {
     );
   return (
     <div className="req-wrap">
-      <Link to="/login" cls="brand">
-        <span className="row tight" style={{ marginBottom: 32 }}>
-          <Logo />
-          <span className="brand-name">
-            Makana<small>Booking & sites</small>
-          </span>
-        </span>
+      <Link to="/login" style={{ display: 'inline-block', marginBottom: 24 }}>
+        <LogoFull cls="sm" />
       </Link>
       <h1 style={{ fontSize: 'clamp(28px,3.4vw,40px)' }}>Request a Makana account</h1>
       <p className="muted" style={{ margin: '8px 0 24px', fontSize: 15.5, maxWidth: '60ch' }}>
