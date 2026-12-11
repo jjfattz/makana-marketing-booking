@@ -108,8 +108,8 @@ export const Seg = <T extends string>({ value, options, onChange, cls = '' }: { 
     ))}
   </div>
 );
-export const Tabs = <T extends string>({ value, options, onChange }: { value: T; options: [T, ReactNode, number?][]; onChange: (v: T) => void }) => (
-  <div className="tabs" role="tablist">
+export const Tabs = <T extends string>({ value, options, onChange, style }: { value: T; options: [T, ReactNode, number?][]; onChange: (v: T) => void; style?: React.CSSProperties }) => (
+  <div className="tabs" role="tablist" style={style}>
     {options.map(([k, l, n]) => (
       <button key={k} type="button" role="tab" aria-selected={k === value} className={k === value ? 'on' : ''} onClick={() => onChange(k)}>
         {l}

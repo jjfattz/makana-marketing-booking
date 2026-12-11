@@ -20,7 +20,7 @@ import { Categories } from './pages/Categories.tsx';
 import { MediaLibrary } from './pages/Media.tsx';
 import { SitePage, Websites } from './pages/Websites.tsx';
 import { Settings } from './pages/Settings.tsx';
-import { Hq } from './pages/Hq.tsx';
+import { Hq, HqRequests } from './pages/Hq.tsx';
 import { Editor } from './editor/Editor.tsx';
 
 export { useMe } from './shared.tsx';
@@ -173,11 +173,9 @@ const NotFound = ({ to }: { to: string }) => (
 );
 
 function HqArea() {
-  return (
-    <Shell hq>
-      <Hq />
-    </Shell>
-  );
+  const { path } = useRoute();
+  const here = path.split('?')[0].replace(/\/$/, '');
+  return <Shell hq>{here === '/hq/requests' ? <HqRequests /> : <Hq />}</Shell>;
 }
 
 /* ---------- shell ---------- */

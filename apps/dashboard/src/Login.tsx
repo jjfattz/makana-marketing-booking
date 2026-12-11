@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { placeholderSvg } from '@makana/themes/placeholders';
 import { startSignIn, verifySignIn } from './api.ts';
-import { Btn, Callout, Field, Icon, Logo } from './ui.tsx';
+import { Btn, Callout, Field, Icon, Link, Logo } from './ui.tsx';
 
 export function Login() {
   const [step, setStep] = useState<'email' | 'code'>('email');
@@ -97,7 +97,10 @@ export function Login() {
                 Email me a code
               </Btn>
               <p className="muted" style={{ fontSize: 13.5, textAlign: 'center' }}>
-                Makana is invite-only. Ask your account owner to add you, or contact Makana to set up a new business.
+                New to Makana?{' '}
+                <Link to="/request-access">
+                  <span style={{ color: 'var(--accent-text)', fontWeight: 600 }}>Request access</span>
+                </Link>
               </p>
             </>
           ) : (
