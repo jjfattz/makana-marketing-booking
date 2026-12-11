@@ -56,6 +56,7 @@ import {
 import type { Platform } from '@makana/platform';
 import { P, HttpError, badRequest, conflict, forbidden, notFound, signToken } from './lib.ts';
 import { emit } from './webhooks.ts';
+import { refundCharges, settleTransfers, type ChargeScope, type OrderCharge } from './connect.ts';
 
 /* ---------- settings and lookups ---------- */
 
@@ -278,8 +279,11 @@ export interface OrderRequest {
   promo?: string;
   /** Gift card codes to pay with first; the rest is paid the way `pay` says. */
   giftCards?: string[];
-  /** Charges a card for what gift cards don't cover (pay: 'card'). Runs after every check, before anything is written. */
-  charge?: (amount: number, description: string) => Promise<{ id: string; method: string }>;
+  /**
+   * Charges a card for what gift cards don't cover (pay: 'card'). Runs after every check, before anything is written.
+   * `scope` says what the charge pays for, so resold tours can pay their suppliers; `record` is kept on the order.
+   */
+  charge?: (amount: number, description: string, scope: ChargeScope) => Promise<{ id: string; method: string; record?: OrderCharge }>;
   by: { name: string; uid?: string };
   /** Seed only. */
   createdAt?: string;
@@ -534,11 +538,12 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
 
   // Count the promo code use, then charge, then take the gift card balances. Each step undoes the ones before if it fails.
   if (q.promo) await claimPromo(p, a, q.promo.id, 1);
-  let charged: { id: string; method: string } | null = null;
+  let charged: { id: string; method: string; record?: OrderCharge } | null = null;
   try {
     const toCharge = pay === 'card' ? rest : pay === 'deposit' ? paid - giftPaid : 0;
     if (r.charge && toCharge > 0) {
-      charged = await r.charge(toCharge, `${q.priced.map((x) => x.tour.name).join(', ')} · ${r.customer.name}${pay === 'deposit' ? ` · ${depositPct}% deposit` : ''}`);
+      const scope: ChargeScope = { lines: q.priced.map((x) => ({ tourId: x.tour.id, total: x.line.total })), total: q.totals.total, paidBefore: giftPaid, charges: existing?.charges };
+      charged = await r.charge(toCharge, `${q.priced.map((x) => x.tour.name).join(', ')} · ${r.customer.name}${pay === 'deposit' ? ` · ${depositPct}% deposit` : ''}`, scope);
       paymentId = charged.id;
       method = gifts.length ? `Gift card + ${charged.method}` : charged.method;
     }
@@ -553,7 +558,11 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
     await redeemGiftCards(p, a, gifts, `Used on order #${id}`, at);
   } catch (e) {
     if (q.promo) await claimPromo(p, a, q.promo.id, -1).catch(() => undefined);
-    if (charged) await p.payments.refund({ payment: charged.id, amount: pay === 'deposit' ? paid - giftPaid : rest, account: settings.payments.accountId || undefined }).catch(() => undefined);
+    if (charged) {
+      const amount = pay === 'deposit' ? paid - giftPaid : rest;
+      if (charged.record) await refundCharges(p, a, { charges: [charged.record], paymentId: '' } as unknown as Order, amount, true).catch(() => undefined);
+      else await p.payments.refund({ payment: charged.id, amount }).catch(() => undefined);
+    }
     throw e;
   }
   for (const d of q.discounts.filter((x) => x.kind === 'auto')) {
@@ -627,7 +636,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
     const added = lines.map((l, i) => ({ ...l, taxRate: q.priced[i] ? taxRateOf(q.settings, q.priced[i]!.tour.id) : l.taxRate })).map((l) => (l.taxRate === existing.taxRate ? { ...l, taxRate: undefined } : l));
     allLines.splice(existing.lines.length, lines.length, ...added);
     const totals = totalsOf(allLines.map((l) => ({ sub: l.sub, add: l.add, fee: l.fee, adjust: l.adjust, guests: l.guests, taxRate: l.taxRate })), existing.taxRate, existing.totals.discount);
-    order = { ...existing, lines: allLines, totals, paid: existing.paid + paid, giftcards: [...(existing.giftcards ?? []), ...giftcards], timeline: [...existing.timeline, { ic: 'plus', text: `Added ${lines.map((l) => l.tourName).join(', ')} · ${money(q.totals.total, true)}`, at, by }, ...tl.slice(1)], updatedAt: at };
+    order = { ...existing, lines: allLines, totals, paid: existing.paid + paid, giftcards: [...(existing.giftcards ?? []), ...giftcards], charges: [...(existing.charges ?? []), ...(charged?.record ? [charged.record] : [])], timeline: [...existing.timeline, { ic: 'plus', text: `Added ${lines.map((l) => l.tourName).join(', ')} · ${money(q.totals.total, true)}`, at, by }, ...tl.slice(1)], updatedAt: at };
   } else {
     order = {
       id,
@@ -655,6 +664,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
       // Nothing to approve when gift cards paid for everything.
       approval: r.approval && !byGift ? { ...r.approval, status: 'waiting' } : null,
       paymentId,
+      charges: charged?.record ? [charged.record] : [],
       commission: partner ? Math.round((q.totals.total * partner.commission) / 100) : 0,
       tags: [],
       notes: [],
@@ -674,6 +684,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
   await p.db.set(P.order(a, id), order);
   for (const b of bookings) await p.db.set(P.booking(a, b.id), b);
   if (r.hold) await p.db.delete(P.hold(a, r.hold)).catch(() => undefined);
+  if (charged?.record) order = (await settleTransfers(p, a, id)) ?? order;
   if (!r.quiet) {
     if (!existing) await emit(p, a, 'order.created', { order, bookings });
     for (const booking of bookings) await emit(p, a, 'booking.created', { booking });
@@ -807,7 +818,7 @@ async function loadOrder(p: Platform, a: string, id: string) {
 export { loadOrder };
 
 /** Marks an unpaid order paid. If the seat hold ran out, the seats must still be free. */
-export async function markPaid(p: Platform, a: string, id: string, pay: { method: string; amount?: number; paymentId?: string; by: string; device?: string }) {
+export async function markPaid(p: Platform, a: string, id: string, pay: { method: string; amount?: number; paymentId?: string; record?: OrderCharge; by: string; device?: string }) {
   const { o, bookings } = await loadOrder(p, a, id);
   if (o.status !== 'awaiting' && o.status !== 'deposit') throw conflict('This order is already paid');
   const pending = bookings.filter((b) => b.status === 'pending');
@@ -830,25 +841,25 @@ export async function markPaid(p: Platform, a: string, id: string, pay: { method
     paid: o.paid + amount,
     method: o.giftcards?.length ? `Gift card + ${pay.method}` : pay.method,
     paymentId: pay.paymentId || o.paymentId,
+    charges: [...(o.charges ?? []), ...(pay.record ? [pay.record] : [])],
     approval: o.approval ? { ...o.approval, status: 'approved' } : null,
     timeline: [...o.timeline, { ic: 'card', text: `Payment of ${money(amount, true)} succeeded · ${pay.method}`, at, by: pay.by }, { ic: 'mail', text: 'Booking confirmation emailed', at, by: '' }],
     updatedAt: at
   };
   await p.db.set(P.order(a, id), next);
-  await emit(p, a, 'order.paid', { order: next, amount });
+  const settled = pay.record ? ((await settleTransfers(p, a, id)) ?? next) : next;
+  await emit(p, a, 'order.paid', { order: settled, amount });
   for (const booking of confirmed) await emit(p, a, 'booking.updated', { booking, change: 'confirmed' });
   await refreshCustomer(p, a, o.customerId);
   await notify(p, a, { ic: 'dollar', tone: 'ok', kind: 'Payments', title: `${o.customer.name} paid ${money(amount, true)}`, body: `Order #${o.id} · ${pay.method}`, href: `/orders/${o.id}` });
   await sendTemplate(p, a, 'confirm', next).catch(() => undefined);
-  return next;
+  return settled;
 }
 
-/** Charges a card for an order or a new sale. */
-export async function chargeCard(p: Platform, a: string, amount: number, description: string, card: { number: string; exp: string; cvc: string; zip?: string } | undefined, paymentMethod: string | undefined, moto = true) {
-  const settings = await settingsOf(p, a);
-  if (p.payments.kind === 'stripe' && settings.payments.status !== 'enabled') throw new HttpError(402, 'Connect Stripe in Settings → Payments & payouts before taking cards');
-  return p.payments.charge({ amount, currency: 'USD', description, card, paymentMethod, moto, account: settings.payments.accountId || undefined });
-}
+/** Charges a card for an order or a new sale (Stripe Connect routing and Makana's fee live in connect.ts). */
+export { chargeCard } from './connect.ts';
+/** What a card payment on an existing order pays for. */
+export const scopeOf = (o: Order): ChargeScope => ({ lines: o.lines.map((l) => ({ tourId: l.tourId, total: l.total })), total: o.totals.total, paidBefore: o.paid, charges: o.charges });
 
 /* ---------- refunds and cancellations ---------- */
 
@@ -858,7 +869,7 @@ const CARDISH = /card|apple pay|google pay|link|moto/i;
  * Pays a refund back. Money paid by card or cash goes back that way first; whatever was paid with
  * gift cards goes back onto those cards. Returns the text for the timeline and the order's updated gift cards.
  */
-async function giveRefund(p: Platform, a: string, o: Order, amount: number, how: 'card' | 'credit' | 'cash', by: string): Promise<{ text: string; giftcard?: GiftCard; giftcards?: Order['giftcards'] }> {
+async function giveRefund(p: Platform, a: string, o: Order, amount: number, how: 'card' | 'credit' | 'cash', by: string): Promise<{ text: string; giftcard?: GiftCard; giftcards?: Order['giftcards']; charges?: Order['charges'] }> {
   if (amount <= 0) return { text: '' };
   if (how === 'credit') {
     const gc = await issueGiftCard(p, a, { amount, buyer: o.customer.name, recipient: o.customer.name, email: o.customer.email, note: `Credit for order #${o.id}`, by });
@@ -867,17 +878,18 @@ async function giveRefund(p: Platform, a: string, o: Order, amount: number, how:
   const gift = (o.giftcards ?? []).reduce((s, g) => s + g.amount, 0);
   const toMoney = Math.min(amount, Math.max(0, o.paid - gift - o.refunded));
   const parts: string[] = [];
+  let charges: Order['charges'] | undefined;
   if (toMoney > 0) {
-    if (o.paymentId && CARDISH.test(o.method)) {
-      const settings = await settingsOf(p, a);
-      await p.payments.refund({ payment: o.paymentId, amount: toMoney, account: settings.payments.accountId || undefined });
+    if (o.charges?.length || (o.paymentId && CARDISH.test(o.method))) {
+      // Makana's fee comes back only when everything the cards paid is refunded.
+      charges = await refundCharges(p, a, o, toMoney, toMoney >= o.paid - gift - o.refunded);
       parts.push('to the card');
     } else parts.push(/reseller/i.test(o.method) ? 'as an invoice credit' : 'in cash');
   }
-  if (amount - toMoney <= 0) return { text: parts[0] ?? '' };
+  if (amount - toMoney <= 0) return { text: parts[0] ?? '', charges };
   const back = await returnToGiftCards(p, a, o, amount - toMoney, by, nowIso());
   const cards = `to gift card ${o.giftcards.map((g) => maskCard(g.code)).join(', ')}`;
-  return { text: parts.length ? `(${money(toMoney, true)} ${parts[0]}, ${money(back.amount, true)} ${cards})` : cards, giftcards: back.giftcards };
+  return { text: parts.length ? `(${money(toMoney, true)} ${parts[0]}, ${money(back.amount, true)} ${cards})` : cards, giftcards: back.giftcards, charges };
 }
 
 /** The cancellation policy a tour uses. */
@@ -910,6 +922,7 @@ export async function refundOrder(p: Platform, a: string, id: string, r: { amoun
   const next: Order = {
     ...o,
     ...(res.giftcards ? { giftcards: res.giftcards } : {}),
+    ...(res.charges ? { charges: res.charges } : {}),
     refunded,
     status: refunded >= o.paid ? (remaining.length ? 'refunded' : 'refunded') : 'partial',
     reason: r.reason,
@@ -980,6 +993,7 @@ export async function cancelBookings(p: Platform, a: string, orderId: string, id
   const next: Order = {
     ...o,
     ...(res.giftcards ? { giftcards: res.giftcards } : {}),
+    ...(res.charges ? { charges: res.charges } : {}),
     refunded,
     status: left.length ? (refunded > 0 ? 'partial' : o.status) : r.weather && refunded > 0 ? 'refunded' : 'cancelled',
     reason: r.reason,

@@ -1348,7 +1348,7 @@ export function ChannelsTab({ ed }: { ed: Ed }) {
 
 /* ================= Resale ================= */
 
-type PartnerRow = Partner & { sales30: number; tourSales30?: number };
+type PartnerRow = Partner & { sales30: number; tourSales30?: number; stripe?: boolean };
 
 export function ResaleTab({ ed }: { ed: Ed }) {
   const { t, set, cats } = ed;
@@ -1384,7 +1384,7 @@ export function ResaleTab({ ed }: { ed: Ed }) {
                 items={[
                   ['Retail price', `${money(adult)} adult${child != null ? ` · ${money(child)} child` : ''}`],
                   ['Your commission', `${rs.earn}% · you keep ${money(adult - net, true)} per adult`],
-                  ['Paid to supplier', `${money(net, true)} per adult, settled weekly`],
+                  ['Paid to supplier', `${money(net, true)} per adult, ${sup?.stripe ? 'by Stripe transfer when the guest pays' : 'settled with them directly'}`],
                   ['Cancellation', 'Supplier’s policy, shown at checkout'],
                   ['Confirmation', t.bookingRules.instant ? 'Instant' : 'On request']
                 ]}
@@ -1398,7 +1398,15 @@ export function ResaleTab({ ed }: { ed: Ed }) {
           </Card>
         </div>
         <Callout tone="info" icon="share">
-          <b>How resale works.</b> The guest pays you. You owe {rs.supplier} their net amount for each confirmed booking, and a refund cancels it. The Partners page shows what’s owed.
+          {sup?.stripe ? (
+            <>
+              <b>How resale works.</b> The guest pays you. Makana’s Stripe Connect transfer sends {rs.supplier} their net amount automatically when the booking is paid, and reverses it if the booking is refunded.
+            </>
+          ) : (
+            <>
+              <b>How resale works.</b> The guest pays you. You owe {rs.supplier} their net amount for each confirmed booking, and a refund cancels it. {rs.supplier} isn’t taking payments on Makana yet, so settle with them directly.
+            </>
+          )}
         </Callout>
       </div>
     );

@@ -494,7 +494,7 @@ function ProvisionModal({ p, onClose }: { p: Provisioning; onClose: () => void }
           at={0}
           steps={[
             ['Create workspace', 'Account record, default roles, owner seat'],
-            ['Create Stripe connected account', 'Planned'],
+            ['Create Stripe connected account', 'Express account · the owner finishes onboarding'],
             ['Create website', 'Free .makana.site address'],
             ['Load starter content', 'Email & SMS messages, Hawaii GET tax rate'],
             ['Email the owner how to sign in', '']

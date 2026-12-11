@@ -25,18 +25,10 @@ import type { Platform } from '@makana/platform';
 import { P, body, badRequest, forbidden, need, notFound, withAccount, type Env } from '../lib.ts';
 import { audit, fill, settingsOf, templateVars, todayFor } from '../booking.ts';
 import { attempt, health, type Delivery } from '../webhooks.ts';
+import { applyConnected, feeRules, onboardingLink, plansOf } from '../connect.ts';
 import { localDay } from './sell.ts';
 
-
-export const DEFAULT_PLANS: Plan[] = [
-  { id: 'starter', name: 'Starter', monthly: 4900, feePct: 2, feeFixed: 0, sites: 1, seats: 3, features: ['1 website', '3 team seats', 'Email support'], accounts: 0 },
-  { id: 'growth', name: 'Growth', monthly: 14900, feePct: 1.5, feeFixed: 0, sites: 5, seats: 10, features: ['5 websites', '10 team seats', 'Resale network', 'Text messages'], accounts: 0 },
-  { id: 'pro', name: 'Pro', monthly: 39900, feePct: 1, feeFixed: 0, sites: 1000, seats: 1000, features: ['Unlimited websites', 'Unlimited seats', 'API and webhooks', 'Priority support'], accounts: 0 }
-];
-export async function plansOf(p: Platform): Promise<Plan[]> {
-  const list = await p.db.list<Plan>(P.plans());
-  return list.length ? list.sort((a, b) => a.monthly - b.monthly) : DEFAULT_PLANS;
-}
+export { DEFAULT_PLANS, plansOf } from '../connect.ts';
 /** Stripe's US card pricing, for payout estimates. */
 const stripeFee = (cents: number) => Math.round(cents * 0.029) + 30;
 const CARDISH = /card|apple pay|google pay|link|moto|gift card \+ card/i;
@@ -62,7 +54,7 @@ export function settingsRoutes(p: Platform) {
       if (!(k in cur)) continue;
       if (k === 'payments') {
         // Connection state comes from Stripe, not the dashboard.
-        const { status: _s, accountId: _a, connectedAt: _c, bankLast4: _b, ...rest } = v as Record<string, unknown>;
+        const { status: _s, accountId: _a, connectedAt: _c, bankLast4: _b, due: _d, disabledReason: _r, ...rest } = v as Record<string, unknown>;
         if (!['owner'].includes(c.get('role')) && Object.keys(rest).length) throw forbidden('Only the owner changes payment settings');
         next[k] = { ...cur.payments, ...rest };
         continue;
@@ -79,16 +71,33 @@ export function settingsRoutes(p: Platform) {
 
   /* ---------- payments ---------- */
 
-  /** Connects Stripe. Locally this connects a test account straight away. */
+  /**
+   * Starts or continues Stripe onboarding: creates the Express account if there isn't one, then returns a fresh link
+   * into Stripe's onboarding (they expire within minutes, so one per visit). Stripe sends the owner back to Settings →
+   * Payments, which calls /payments/sync. Locally the fake finishes onboarding at once and links straight back.
+   */
   r.post('/payments/connect', need('payments', 'full'), async (c) => {
     if (c.get('role') !== 'owner') throw forbidden('Only the owner can connect payments');
-    const a = c.get('account').id;
-    if (p.payments.kind !== 'fake') throw badRequest('Stripe Connect onboarding is not set up on this server yet. Ask Makana support to connect your account.');
-    const s = await settingsOf(p, a);
-    s.payments = { ...s.payments, status: 'enabled', accountId: `acct_test_${randomBytes(6).toString('hex')}`, connectedAt: nowIso(), bankLast4: s.payments.bankLast4 || '4021' };
-    await p.db.set(P.settings(a), s);
-    await audit(p, a, who(c), 'Connected Stripe (test mode)');
-    return c.json(s.payments);
+    const acct = c.get('account');
+    const before = (await settingsOf(p, acct.id)).payments;
+    const link = await onboardingLink(p, acct);
+    if (!before.accountId) await audit(p, acct.id, who(c), 'Started Stripe onboarding');
+    return c.json(link);
+  });
+  /** Reads the connected account's status from Stripe, after onboarding or whenever the page wants it fresh. */
+  r.post('/payments/sync', need('payments'), async (c) => {
+    const acct = c.get('account');
+    const cur = (await settingsOf(p, acct.id)).payments;
+    if (!cur.accountId) return c.json(cur);
+    const { before, after } = await applyConnected(p, acct.id, await p.payments.getAccount(cur.accountId));
+    if (before.status !== after.status) await audit(p, acct.id, who(c), `Stripe account ${after.status === 'enabled' ? 'connected · payouts on' : after.status}`);
+    return c.json(after);
+  });
+  /** A one-time sign-in link to the business's Stripe Express dashboard (payouts, bank account, tax forms). */
+  r.post('/payments/dashboard', need('payments', 'full'), async (c) => {
+    const cur = (await settingsOf(p, c.get('account').id)).payments;
+    if (!cur.accountId || cur.status === 'pending' || cur.status === 'not-connected') throw badRequest('Finish connecting Stripe first');
+    return c.json(await p.payments.loginLink(cur.accountId));
   });
   /** Payouts, worked out from card payments: Stripe pays out daily on a 2-day rolling basis. */
   r.get('/payouts', need('payments'), async (c) => {
@@ -103,7 +112,9 @@ export function settingsRoutes(p: Platform) {
       const x = byDay.get(d) ?? { n: 0, gross: 0, fees: 0 };
       x.n++;
       x.gross += o.paid - o.refunded;
-      x.fees += stripeFee(o.paid) + Math.round((o.paid * plan.feePct) / 100);
+      // Makana's fee as charged; orders from before charges were recorded use the plan's rate.
+      const makana = o.charges?.length ? o.charges.reduce((s, ch) => s + ch.fee, 0) : Math.round((o.paid * plan.feePct) / 100);
+      x.fees += stripeFee(o.paid) + makana;
       byDay.set(d, x);
     }
     const rows = [...byDay.entries()]
@@ -112,7 +123,8 @@ export function settingsRoutes(p: Platform) {
       .map(([d, x]) => ({ date: d, label: fmtDate(d), payments: x.n, gross: x.gross, fees: x.fees, net: x.gross - x.fees, status: d > addDays(today, 1) ? 'Pending' : d > today ? 'In transit' : 'Paid' }));
     const next = rows.filter((x) => x.date > today).sort((x, y) => x.date.localeCompare(y.date))[0] ?? null;
     const pending = rows.filter((x) => x.date >= today).reduce((s, x) => s + x.net, 0);
-    return c.json({ rows, next, pending, feePct: plan.feePct });
+    const rules = await feeRules(p);
+    return c.json({ rows, next, pending, feePct: plan.feePct, feeFixed: plan.feeFixed, minFee: rules.minFee });
   });
 
   /* ---------- templates ---------- */

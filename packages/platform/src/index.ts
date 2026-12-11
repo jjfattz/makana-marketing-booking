@@ -2,7 +2,7 @@ import { MemoryStore, FirestoreStore, type DocStore } from './db.ts';
 import { LocalBlobStore, GcsBlobStore, type BlobStore } from './blob.ts';
 import { DevTokens, FirebaseTokens, type TokenIssuer, type TokenVerifier } from './tokens.ts';
 import { ConsoleMailer, SendGridMailer, type Mailer } from './mail.ts';
-import { ConsoleSms, FakePayments, StripePayments, TwilioSms, type Payments, type Sms } from './payments.ts';
+import { ConsoleSms, FakePayments, PaymentError, StripePayments, TwilioSms, type Payments, type Sms } from './payments.ts';
 
 export * from './db.ts';
 export * from './blob.ts';
@@ -50,7 +50,9 @@ const env = (k: string, d?: string) => {
  * Builds the platform from environment variables.
  * Production: MAKANA_ENV=prod, GOOGLE_CLOUD_PROJECT, CONTENT_BUCKET, SITES_BUCKET, DASHBOARD_URL, API_URL, plus
  * SENDGRID_API_KEY and MAIL_FROM for services that send email and PREVIEW_SECRET for the API. Optional:
- * STRIPE_SECRET_KEY for card payments and TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM for texts.
+ * STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY for card payments, STRIPE_WEBHOOK_SECRET (the signing secrets of the
+ * platform and Connect webhook endpoints, comma-separated) for Stripe's events, and TWILIO_ACCOUNT_SID,
+ * TWILIO_AUTH_TOKEN, TWILIO_FROM for texts.
  * Development: MAKANA_ENV=dev (the default) keeps everything under DATA_DIR (.data).
  */
 export async function platformFromEnv(): Promise<Platform> {
@@ -89,8 +91,8 @@ export async function platformFromEnv(): Promise<Platform> {
         ? new TwilioSms(env('TWILIO_ACCOUNT_SID'), env('TWILIO_AUTH_TOKEN'), env('TWILIO_FROM'))
         : { send: async () => { throw new Error('Text messages are not set up (TWILIO_ACCOUNT_SID is missing)'); } },
       payments: process.env.STRIPE_SECRET_KEY
-        ? new StripePayments(process.env.STRIPE_SECRET_KEY)
-        : { kind: 'stripe', charge: async () => { throw new Error('Payments are not set up (STRIPE_SECRET_KEY is missing)'); }, refund: async () => { throw new Error('Payments are not set up (STRIPE_SECRET_KEY is missing)'); } }
+        ? new StripePayments(process.env.STRIPE_SECRET_KEY, (process.env.STRIPE_WEBHOOK_SECRET ?? '').split(',').map((x) => x.trim()).filter(Boolean))
+        : missingPayments()
     };
   }
   const dir = env('DATA_DIR', '.data');
@@ -115,6 +117,14 @@ export async function platformFromEnv(): Promise<Platform> {
     sms: new ConsoleSms(),
     payments: new FakePayments()
   };
+}
+
+/** Production without STRIPE_SECRET_KEY: every payment call says so. */
+function missingPayments(): Payments {
+  const no = async (): Promise<never> => {
+    throw new PaymentError('Payments are not set up on this server (STRIPE_SECRET_KEY is missing)');
+  };
+  return { kind: 'stripe', charge: no, refund: no, transfer: no, reverseTransfer: no, createAccount: no, accountLink: no, loginLink: no, getAccount: no, verifyEvent: () => null };
 }
 
 /**

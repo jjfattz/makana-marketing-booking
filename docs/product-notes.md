@@ -52,7 +52,7 @@ Firebase Auth / Identity Platform has passwordless *email links* but not 6-digit
 ## Payments and resale
 
 - Each business connects a **Stripe Express** account. For a direct sale, use destination charges with an `application_fee_amount` for the Makana fee.
-- Resale splits one payment between the reseller and the supplier, which destination charges can't do. Use **separate charges and transfers**: transfer the supplier their net and the reseller their commission, keep the platform fee, and reverse the transfers on refund. Settle the merchant-of-record question (`on_behalf_of`) with Stripe before building.
+- Resale splits one payment between the reseller and the supplier, which destination charges can't do. Use **separate charges and transfers**: transfer the supplier their net and the reseller their commission, keep the platform fee, and reverse the transfers on refund. Built with `on_behalf_of` set to the seller (the business the guest bought from); confirm that merchant-of-record choice with Stripe before going live.
 - The same tour can therefore be own inventory for one account and resold inventory for another, with availability read live from the supplier.
 - With separate charges and transfers the charge sits on Makana's platform account. Makana pays the card processing fee on those charges and is on the hook for refunds and chargebacks, then recovers them through the split. Price the resale fee with that in mind.
 

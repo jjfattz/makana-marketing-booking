@@ -7,7 +7,7 @@ import { Crumbs } from '../App.tsx';
 import { api, download, get, signOut, type Member, type Role } from '../api.ts';
 import { Avatar, Btn, Callout, Card, ErrorBox, Field, Icon, Loading, Modal, Pill, PopMenu, Switch, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 import { useAcct, useMe } from '../shared.tsx';
-import { Check, Dl, Meter, Table, ToggleRow, copyText, num, rel, stampIn, usd, usd2, useBusy } from '../kit.tsx';
+import { Check, Dl, Meter, Table, ToggleRow, copyText, num, rel, stampIn, usd, usd2, useBusy, useQuery } from '../kit.tsx';
 import { LANGS, RichText, fmtK } from './tourKit.tsx';
 
 type Section = 'account' | 'profile' | 'team' | 'emails' | 'payments' | 'taxes' | 'alerts' | 'policies' | 'developers' | 'billing' | 'audit';
@@ -1025,7 +1025,22 @@ function TestModal({ t, to: to0, order, onClose }: { t: EmailTemplate; to: strin
 
 /* ================= Payments ================= */
 
-type Payouts = { rows: { date: string; label: string; payments: number; gross: number; fees: number; net: number; status: string }[]; next: { label: string; net: number; date: string } | null; pending: number; feePct: number };
+type Payouts = { rows: { date: string; label: string; payments: number; gross: number; fees: number; net: number; status: string }[]; next: { label: string; net: number; date: string } | null; pending: number; feePct: number; feeFixed: number; minFee: boolean };
+/** Plain words for what Stripe still needs (its requirement keys). */
+const stripeNeeds = (due: string[]) => [
+  ...new Set(
+    due.map((k) =>
+      /verification\.(additional_)?document/.test(k) ? 'an identity document'
+      : /external_account/.test(k) ? 'a bank account for payouts'
+      : /tos_acceptance/.test(k) ? 'accepting Stripe’s terms'
+      : /\.ssn|id_number/.test(k) ? 'a tax ID'
+      : /business_profile/.test(k) ? 'business details'
+      : /dob|address|first_name|last_name|phone|email/.test(k) ? 'personal details'
+      : 'more information'
+    )
+  )
+];
+const SCHEDULE = { daily: 'Daily, 2-day rolling', weekly: 'Weekly', monthly: 'Monthly' } as const;
 const METHODS: [keyof AccountSettings['payments']['methods'], string, string][] = [
   ['card', 'Cards', 'Visa, Mastercard, Amex, Discover, JCB'],
   ['wallets', 'Apple Pay and Google Pay', 'Shown automatically on supported devices'],
@@ -1040,11 +1055,40 @@ function Payments() {
   const pay = useLoad((s) => get<Payouts>(a('/payouts'), s), []);
   const toast = useToast();
   const { busy, run } = useBusy();
+  const [qp, setQp] = useQuery();
   const full = can('payments', 'full');
+  const owner = acct.role === 'owner';
+  const back = qp.get('stripe');
+  const loaded = !!st.data;
+  // Stripe sends the owner back here: `return` after onboarding, `refresh` when its link expired (or from HQ's email).
+  useEffect(() => {
+    if (!loaded) return;
+    const cur = st.data!.settings.payments;
+    if (back === 'refresh') {
+      setQp({ stripe: null });
+      if (owner) void run(async () => window.location.assign((await api<{ url: string }>('POST', a('/payments/connect'))).url));
+      else toast('Only the owner can connect payments.', 'alert');
+    } else if (back === 'return' || (cur.accountId && cur.status !== 'enabled')) {
+      if (back) setQp({ stripe: null });
+      api<AccountSettings['payments']>('POST', a('/payments/sync')).then(
+        (next) => {
+          st.set((x) => ({ ...x, settings: { ...x.settings, payments: next } }));
+          if (back) toast(next.status === 'enabled' ? 'Stripe connected · payouts on' : next.status === 'restricted' ? 'Stripe needs more information' : 'Stripe saved your progress. Finish the remaining steps any time.', next.status === 'enabled' ? undefined : 'info');
+        },
+        () => {}
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
   if (!st.data) return <Wait d={st} />;
   const s = st.data.settings;
   const p = s.payments;
   const on = p.status === 'enabled';
+  const stuck = p.status === 'restricted';
+  const started = !!p.accountId && !on;
+  const needs = stripeNeeds(p.due ?? []);
+  const toStripe = () => run(async () => window.location.assign((await api<{ url: string }>('POST', a('/payments/connect'))).url));
+  const openDashboard = () => run(async () => void window.open((await api<{ url: string }>('POST', a('/payments/dashboard'))).url, '_blank', 'noopener'));
   const setMethod = (k: keyof typeof p.methods, v: boolean) => run(() => st.save({ payments: { ...p, methods: { ...p.methods, [k]: v } } }), 'Payment methods saved');
   const todayK = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
   const nextLabel = pay.data?.next ? (pay.data.next.date === new Date(Date.parse(todayK) + 864e5).toISOString().slice(0, 10) ? 'tomorrow' : pay.data.next.label) : '';
@@ -1055,26 +1099,34 @@ function Payments() {
         <section className="card">
           <div className="card-b">
             <div className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-              <span className={`ico-tile ${on ? 't-ok' : 't-warn'}`}>
-                <Icon n="card" />
+              <span className={`ico-tile ${on ? 't-ok' : stuck ? 't-danger' : 't-warn'}`}>
+                <Icon n={stuck ? 'alert' : 'card'} />
               </span>
               <div className="grow">
                 <div className="row between">
-                  <h2>{on ? 'Stripe account connected' : 'Connect Stripe to get paid'}</h2>
+                  <h2>{on ? 'Stripe account connected' : stuck ? 'Stripe needs more information' : started ? 'Finish setting up Stripe' : 'Connect Stripe to get paid'}</h2>
                   {on ? (
-                    <Btn size="sm" icon="out" onClick={() => toast('Opens your Stripe Express dashboard once live Stripe keys are set up. This workspace runs in test mode.', 'info')}>
-                      Open Stripe dashboard
-                    </Btn>
+                    full && (
+                      <Btn size="sm" icon="out" busy={busy} onClick={openDashboard}>
+                        Open Stripe dashboard
+                      </Btn>
+                    )
                   ) : (
-                    acct.role === 'owner' && (
-                      <Btn size="sm" kind="primary" busy={busy} onClick={() => run(async () => (await api('POST', a('/payments/connect')), st.reload()), 'Stripe connected · payouts on')}>
-                        Connect with Stripe
+                    owner && (
+                      <Btn size="sm" kind="primary" busy={busy} onClick={toStripe}>
+                        {stuck ? 'Update in Stripe' : started ? 'Continue with Stripe' : 'Connect with Stripe'}
                       </Btn>
                     )
                   )}
                 </div>
                 <p className="muted" style={{ marginTop: 2 }}>
-                  {on ? `${s.legalName || acct.account.name} · ${p.accountId} · connected ${p.connectedAt ? fmtK(p.connectedAt.slice(0, 10), { month: 'long', day: 'numeric', year: 'numeric' }) : ''}` : 'Takes about 5 minutes. Guests pay you directly; payouts go to your bank.'}
+                  {on
+                    ? `${s.legalName || acct.account.name} · ${p.accountId} · connected ${p.connectedAt ? fmtK(p.connectedAt.slice(0, 10), { month: 'long', day: 'numeric', year: 'numeric' }) : ''}`
+                    : stuck
+                      ? `Stripe paused card payments or payouts until it gets ${needs.length ? needs.join(', ') : 'more information'}.${owner ? '' : ' The owner can update it.'}`
+                      : started
+                        ? `Stripe needs a few more details before guests can pay by card${needs.length ? `: ${needs.join(', ')}` : ''}. Your progress is saved.${owner ? '' : ' The owner can finish it.'}`
+                        : `Takes about 5 minutes. Guests pay you directly; payouts go to your bank.${owner ? '' : ' Only the owner can connect payments.'}`}
                 </p>
                 {on && (
                   <div className="row" style={{ marginTop: 12 }}>
@@ -1101,14 +1153,14 @@ function Payments() {
               <>
                 <Dl
                   items={[
-                    ['Schedule', 'Daily, 2-day rolling'],
+                    ['Schedule', SCHEDULE[p.payoutSchedule] ?? 'Daily, 2-day rolling'],
                     ['Next payout', pay.data.next ? `${usd2(pay.data.next.net)} · ${nextLabel}` : 'Nothing pending'],
                     ['Balance', `${usd2(pay.data.pending)} pending`]
                   ]}
                 />
                 <div style={{ marginTop: 14 }}>
                   <Callout tone="info">
-                    <b>Fees on each payment:</b> Stripe processing (2.9% + 30¢ for US cards) plus the Makana fee for your plan ({pay.data.feePct}%). Both are taken before payout.
+                    <b>Fees on each payment:</b> Stripe processing (2.9% + 30¢ for US cards) plus the Makana fee for your plan ({pay.data.feePct}%{pay.data.feeFixed ? ` + ${usd2(pay.data.feeFixed)} per order` : ''}{pay.data.minFee ? ', at least 50¢ a booking' : ''}). Both are taken before payout.
                   </Callout>
                 </div>
               </>

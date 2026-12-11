@@ -467,7 +467,8 @@ export function growRoutes(p: Platform) {
 
   /* ---------- partners ---------- */
 
-  const PartnerIn = Partner.omit({ id: true, createdAt: true, updatedAt: true, selling: true });
+  // Which Makana account a partner is (and so where Stripe transfers go) is set by Makana, never by the account.
+  const PartnerIn = Partner.omit({ id: true, createdAt: true, updatedAt: true, selling: true, accountId: true });
   r.get('/partners', need('catalog'), async (c) => {
     const acct = c.get('account');
     const today = todayFor(acct);
@@ -476,7 +477,7 @@ export function growRoutes(p: Platform) {
     const recent = orders.filter((o) => sold(o) && localDay(o.createdAt, acct.timezone) >= from);
     const before = orders.filter((o) => sold(o) && localDay(o.createdAt, acct.timezone) >= addDays(from, -30) && localDay(o.createdAt, acct.timezone) < from);
     return c.json(
-      list.map((x) => {
+      await Promise.all(list.map(async (x) => {
         if (x.kind === 'reseller') {
           const mine = recent.filter((o) => o.partnerId === x.id);
           const unpaid = orders.filter((o) => o.partnerId === x.id && sold(o) && !o.tags.includes('Commission paid'));
@@ -490,15 +491,17 @@ export function growRoutes(p: Platform) {
         let prev30 = 0;
         for (const o of recent) for (const l of o.lines) if (ts.some((t) => t.id === l.tourId)) s30 += l.total;
         for (const o of before) for (const l of o.lines) if (ts.some((t) => t.id === l.tourId)) prev30 += l.total;
-        return { ...x, selling: ts.filter((t) => t.status === 'active').length, sales30: s30, prev30, orders30: 0, owed: 0, tourNames: ts.map((t) => t.name) };
-      })
+        // Paid automatically through Stripe when they're on Makana with payments on.
+        const stripe = x.accountId ? (await settingsOf(p, x.accountId)).payments.status === 'enabled' : false;
+        return { ...x, selling: ts.filter((t) => t.status === 'active').length, sales30: s30, prev30, orders30: 0, owed: 0, tourNames: ts.map((t) => t.name), stripe };
+      }))
     );
   });
   r.post('/partners', need('catalog', 'full'), async (c) => {
     const a = c.get('account').id;
     const b = await body(c, PartnerIn);
     const now = nowIso();
-    const x: Partner = { ...b, id: newId(10), selling: 0, createdAt: now, updatedAt: now };
+    const x: Partner = { ...b, id: newId(10), selling: 0, accountId: '', createdAt: now, updatedAt: now };
     await p.db.set(P.partner(a, x.id), x);
     if (x.email) await p.mailer.send({ to: x.email, subject: `${c.get('account').name} invited you to sell their tours on Makana`, text: `Accept the invite to start selling: ${p.config.dashboardUrl}`, category: 'partner-invite' }).catch(() => undefined);
     await audit(p, a, who(c), `Invited ${x.kind} ${x.name}`);

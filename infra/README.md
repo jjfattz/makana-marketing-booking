@@ -37,6 +37,9 @@ safe. Locally, `npm run dev` runs the same jobs every minute.
 **Guest pages.** API Gateway forwards `/pay/*` (payment links) and `/b/*` (the signed "manage booking" page linked
 from every guest email) to the API.
 
+**Stripe's events** arrive at `/v1/stripe/webhook` (public, checked with the endpoint signing secrets in
+`stripe-webhook-secret`). See "Stripe" below.
+
 ## First deploy
 
 Run from the repository root. `PROJECT` is the Google Cloud project, with billing turned on.
@@ -58,6 +61,7 @@ app_domain = "app.makana.example"
 api_domain = "api.makana.example"
 site_domain = "makana.site"
 mail_from  = "hello@makana.example"
+stripe_publishable_key = "pk_live_..."
 image_tag  = "$TAG"
 EOF
 
@@ -67,6 +71,8 @@ terraform apply -target=google_project_service.apis -target=google_artifact_regi
 printf %s "$SENDGRID_API_KEY"                 | gcloud secrets versions add sendgrid-api-key --data-file=-
 openssl rand -base64 48 | tr -d '\n'          | gcloud secrets versions add auth-code-secret --data-file=-
 openssl rand -base64 48 | tr -d '\n'          | gcloud secrets versions add preview-secret   --data-file=-
+printf %s "$STRIPE_SECRET_KEY"                | gcloud secrets versions add stripe-secret-key --data-file=-
+printf %s "whsec_placeholder"                 | gcloud secrets versions add stripe-webhook-secret --data-file=-
 
 # 4. Build and push the images (Cloud Build, so nothing needs Docker locally).
 cd ../..
@@ -83,6 +89,21 @@ terraform output dns_records
 Add the records from `dns_records` at your DNS provider: A records for the app, API and site domains (including
 `*.makana.site`) pointing at the load balancer, and the CNAMEs that let Certificate Manager issue the certificate.
 Certificates usually take 15–60 minutes after the records resolve.
+
+### Stripe
+
+Makana is a Stripe Connect platform: each business gets an Express connected account, and Makana sets the pricing
+for connected accounts (needed for separate charges and transfers). In the Stripe dashboard:
+
+1. Turn on Connect with Express accounts, and set the platform's branding, which Stripe shows during onboarding.
+2. Add two webhook endpoints, both at `https://api.<domain>/v1/stripe/webhook`:
+   - **Your account**: `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`.
+   - **Connected accounts**: `account.updated`, `payout.paid`, `payout.failed`.
+3. Put both signing secrets in the secret, comma-separated, and redeploy the API:
+   `printf %s "whsec_one,whsec_two" | gcloud secrets versions add stripe-webhook-secret --data-file=-`.
+
+Use test keys (`sk_test_…`, `pk_test_…`) first: Stripe's test onboarding accepts its test data, and the test card
+`4000 0027 6000 3184` exercises 3D Secure.
 
 ### The dashboard
 

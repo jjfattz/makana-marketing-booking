@@ -52,3 +52,8 @@ variable "trusted_proxy_hops" {
   type        = number
   default     = 1
 }
+
+variable "stripe_publishable_key" {
+  description = "Makana's Stripe publishable key (pk_live_… or pk_test_…), for Stripe Elements on guest pages and point of sale."
+  type        = string
+}

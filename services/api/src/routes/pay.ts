@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { fmtDay, fmtLong, money, nowIso, time12, type Account, type Booking, type Order, type Tour } from '@makana/core';
 import { clientIp, type Platform } from '@makana/platform';
 import { P, readToken } from '../lib.ts';
-import { chargeCard, guestWords, manageKey, markPaid, maskCard, settingsOf } from '../booking.ts';
+import { chargeCard, guestWords, manageKey, markPaid, maskCard, scopeOf, settingsOf } from '../booking.ts';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export const deviceOf = (ua: string) => (/iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /android/i.test(ua) ? 'Android' : /mac os/i.test(ua) ? 'Mac' : /windows/i.test(ua) ? 'Windows' : 'Browser');
@@ -111,14 +111,15 @@ export function payRoutes(p: Platform) {
         var h=document.getElementById('hold');
         if(h){var u=Date.parse(h.dataset.until);var t=setInterval(function(){var s=Math.max(0,Math.round((u-Date.now())/1000));document.getElementById('left').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');if(!s){clearInterval(t);h.textContent='Your seat hold ended. You can still pay if seats are available.';}},1000);}
         var f=document.getElementById('f'),b=document.getElementById('b'),err=document.getElementById('err');
-        ${stripe ? `var st=Stripe(${JSON.stringify(pk)}${settings.payments.accountId ? `,{stripeAccount:${JSON.stringify(settings.payments.accountId)}}` : ''});var el=st.elements().create('card',{hidePostalCode:false});el.mount('#card-el');` : ''}
+        ${stripe ? `var st=Stripe(${JSON.stringify(pk)});var el=st.elements().create('card',{hidePostalCode:false});el.mount('#card-el');` : ''}
         f.addEventListener('submit',async function(e){e.preventDefault();err.textContent='';b.disabled=true;b.textContent='Processing…';
           try{
             var payload;
             ${stripe ? `var pm=await st.createPaymentMethod({type:'card',card:el});if(pm.error)throw new Error(pm.error.message);payload={paymentMethod:pm.paymentMethod.id};` : `payload={card:{number:document.getElementById('n').value,exp:document.getElementById('e').value,cvc:document.getElementById('v').value,zip:document.getElementById('z').value}};`}
-            var r=await fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
-            var j=await r.json().catch(function(){return{}});
-            if(!r.ok)throw new Error((j.error&&j.error.message)||'The payment didn’t go through.');
+            var send=async function(x){var r=await fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(x)});return{r:r,j:await r.json().catch(function(){return{}})};};
+            var res=await send(payload);
+            ${stripe ? `var act=res.j.error&&res.j.error.details;if(res.r.status===402&&act&&act.action==='authenticate'){var h3=await st.handleCardAction(act.clientSecret);if(h3.error)throw new Error(h3.error.message);res=await send({paymentIntent:h3.paymentIntent.id});}` : ''}
+            if(!res.r.ok)throw new Error((res.j.error&&res.j.error.message)||'The payment didn’t go through.');
             location.reload();
           }catch(x){err.textContent=x.message;b.disabled=false;b.textContent=${JSON.stringify(`Pay ${money(due, true)}`)};}
         });
@@ -134,10 +135,11 @@ export function payRoutes(p: Platform) {
     const { a, o } = x;
     if (o.status === 'cancelled' || (o.payLink && Date.parse(o.payLink.expiresAt) < Date.now())) return c.json({ error: { message: 'This payment link has expired' } }, 410);
     if (o.paid >= o.totals.total) return c.json({ ok: true });
-    const b = (await c.req.json().catch(() => ({}))) as { card?: { number: string; exp: string; cvc: string; zip?: string }; paymentMethod?: string };
+    const b = (await c.req.json().catch(() => ({}))) as { card?: { number: string; exp: string; cvc: string; zip?: string }; paymentMethod?: string; paymentIntent?: string };
     const due = o.totals.total - o.paid;
-    const charge = await chargeCard(p, a.id, due, `${a.name} · order #${o.id}`, b.card, b.paymentMethod, false);
-    await markPaid(p, a.id, o.id, { method: `${charge.brand[0]!.toUpperCase()}${charge.brand.slice(1)} ··${charge.last4} · payment link`, amount: due, paymentId: charge.id, by: o.customer.name, device: deviceOf(c.req.header('user-agent') ?? '') });
+    const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 100) : undefined);
+    const charge = await chargeCard(p, a.id, { amount: due, description: `${a.name} · order #${o.id}`, card: b.card, paymentMethod: str(b.paymentMethod), paymentIntent: str(b.paymentIntent), moto: false, scope: scopeOf(o) });
+    await markPaid(p, a.id, o.id, { method: `${charge.brand[0]!.toUpperCase()}${charge.brand.slice(1)} ··${charge.last4} · payment link`, amount: due, paymentId: charge.id, record: charge.record, by: o.customer.name, device: deviceOf(c.req.header('user-agent') ?? '') });
     return c.json({ ok: true });
   });
 

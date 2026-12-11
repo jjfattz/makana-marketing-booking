@@ -15,8 +15,8 @@ locals {
       ingress = "INGRESS_TRAFFIC_ALL"
       memory  = "1Gi"
       min     = 1
-      env     = { DASHBOARD_ORIGINS = local.dashboard_url, MAIL_FROM = var.mail_from, JOBS_ENABLED = "1" }
-      secrets = { SENDGRID_API_KEY = "sendgrid-api-key", PREVIEW_SECRET = "preview-secret" }
+      env     = { DASHBOARD_ORIGINS = local.dashboard_url, MAIL_FROM = var.mail_from, JOBS_ENABLED = "1", STRIPE_PUBLISHABLE_KEY = var.stripe_publishable_key }
+      secrets = { SENDGRID_API_KEY = "sendgrid-api-key", PREVIEW_SECRET = "preview-secret", STRIPE_SECRET_KEY = "stripe-secret-key", STRIPE_WEBHOOK_SECRET = "stripe-webhook-secret" }
     }
     auth = {
       ingress = "INGRESS_TRAFFIC_ALL"

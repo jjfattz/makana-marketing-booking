@@ -96,7 +96,7 @@ test('tour details for the booking flow: online tickets, questions, policies and
   assert.match(r.json.policies.cancel.text, /24 hours or more before departure for a full refund/);
   assert.equal(r.json.policies.cancel.short, 'Free cancellation up to 24 hours before');
   assert.equal(r.json.policies.waiver, null);
-  assert.deepEqual(r.json.payments, { kind: 'fake', ready: true, publishableKey: '', stripeAccount: '', giftcards: true });
+  assert.deepEqual(r.json.payments, { kind: 'fake', ready: true, publishableKey: '', giftcards: true });
   // By account id and tour id too.
   assert.equal((await call('GET', `/v1/book/${accountId}/tours/${tourId}`, '')).status, 200);
   assert.equal((await guest('GET', '/tours/nope')).status, 404);

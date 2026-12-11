@@ -86,6 +86,8 @@ const CheckoutIn = QuoteIn.extend({
   waiver: z.object({ signature: z.string().trim().max(120) }).optional(),
   /** A Stripe PaymentMethod from Stripe Elements (production). */
   paymentMethod: z.string().max(100).optional(),
+  /** After a 3D Secure challenge: the PaymentIntent the guest authenticated, sent with the same checkout. */
+  paymentIntent: z.string().max(100).optional(),
   /** Test card details (local development only; Stripe refuses raw card numbers). */
   card: z.object({ number: z.string().max(30), exp: z.string().max(10), cvc: z.string().max(6), zip: z.string().max(12).optional() }).optional(),
   landing: z.string().max(500).default(''),
@@ -267,7 +269,6 @@ export function bookRoutes(p: Platform) {
         kind: p.payments.kind,
         ready: p.payments.kind === 'fake' || settings.payments.status === 'enabled',
         publishableKey: p.payments.kind === 'stripe' ? (process.env.STRIPE_PUBLISHABLE_KEY ?? '') : '',
-        stripeAccount: p.payments.kind === 'stripe' ? settings.payments.accountId : '',
         giftcards: settings.payments.methods.giftcards
       }
     });
@@ -434,9 +435,9 @@ export function bookRoutes(p: Platform) {
       promo: b.promo,
       giftCards: b.giftCards,
       hold: b.hold,
-      charge: async (amount, description) => {
-        const ch = await chargeCard(p, acct.id, amount, `${acct.name} · ${description}`, b.card, b.paymentMethod, false);
-        return { id: ch.id, method: `Card · ${ch.brand[0]!.toUpperCase()}${ch.brand.slice(1)} ··${ch.last4}` };
+      charge: async (amount, description, scope) => {
+        const ch = await chargeCard(p, acct.id, { amount, description: `${acct.name} · ${description}`, card: b.card, paymentMethod: b.paymentMethod, paymentIntent: b.paymentIntent, moto: false, scope });
+        return { id: ch.id, method: `Card · ${ch.brand[0]!.toUpperCase()}${ch.brand.slice(1)} ··${ch.last4}`, record: ch.record };
       },
       by: { name: b.customer.name }
     });

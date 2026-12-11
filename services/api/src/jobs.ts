@@ -1,7 +1,7 @@
 /**
  * Scheduled work, run every few minutes: guest reminders and thank-you messages, alerts for payment links that
- * expired unpaid, and each teammate's daily summary. Cloud Scheduler calls POST /internal/jobs in production;
- * the local dev server runs it every minute. Each step marks its work before sending, so overlapping or repeated
+ * expired unpaid, each teammate's daily summary, and Stripe transfers that failed. Cloud Scheduler calls
+ * POST /internal/jobs in production; the local dev server runs it every minute. Each step marks its work before sending, so overlapping or repeated
  * runs never send the same message twice.
  */
 import { addDays, AlertPrefs, can, dayIn, fmtDay, instant, money, nowIso, time12, type Account, type Booking, type Member, type Order, type Tour, type User } from '@makana/core';
@@ -9,6 +9,7 @@ import type { Platform } from '@makana/platform';
 import { P } from './lib.ts';
 import { departures, notify, sendTemplate } from './booking.ts';
 import { retryDue } from './webhooks.ts';
+import { retryTransfers } from './connect.ts';
 
 const H = 36e5;
 export type JobCounts = { reminders: number; thanks: number; expired: number; summaries: number };
@@ -24,6 +25,8 @@ export async function runJobs(p: Platform, now = Date.now()): Promise<JobCounts>
       console.error(`jobs: account ${acct.id}:`, (e as Error).message);
     }
   }
+  // Stripe transfers to suppliers and sellers that didn't go through the first time.
+  await retryTransfers(p).catch((e) => console.error('jobs: transfers:', (e as Error).message));
   return total;
 }
 
