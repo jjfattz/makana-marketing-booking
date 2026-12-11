@@ -81,3 +81,6 @@ button.a-link { border: 0; background: none; padding: 0; font: inherit; font-wei
 
 /* Settings use fieldsets to lock read-only sections; classes add back card borders and padding. */
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+
+/* Makana HQ overview: bars in the HQ colour, as in the mockup. */
+.hbar .bar.hq { background: var(--hq); }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Crumbs, useMe } from '../App.tsx';
 import { api, get } from '../api.ts';
-import { Check, Dl, Kpi, Sel, Steps, Table, ToggleRow, Two, copyText, firstName, rel, usd, useQuery } from '../kit.tsx';
+import { Check, Columns, Dl, HBar, Kpi, Sel, Steps, Table, ToggleRow, Two, compact, copyText, firstName, num, plural, rel, signedPct, usd, useQuery, type Bar } from '../kit.tsx';
 import { Btn, Callout, Drawer, Empty, ErrorBox, Field, Icon, Link, Loading, Modal, PageHead, Pill, PopMenu, Tabs, ago, money, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 
 /** One row of `GET /hq/accounts` (`accountStats` in services/api/src/routes/hq.ts). */
@@ -457,9 +457,207 @@ function SuspendModal({ a, onClose, onDone }: { a: Acct; onClose: () => void; on
   );
 }
 
+/* ---------- platform overview ---------- */
+
+/** `GET /hq/overview` (services/api/src/routes/hq.ts). */
+interface HqOverviewData {
+  accounts: number;
+  active: number;
+  gmv: number;
+  gmvPrev: number;
+  fees: number;
+  feesPrev: number;
+  mrr: number;
+  paying: number;
+  trials: number;
+  liveSites: number;
+  newLiveSites: number;
+  certProblems: { host: string; account: string; problem: string | null }[];
+  dnsWaiting: number;
+  weeks: Bar[];
+  funnel: [string, number][];
+  byPlan: [string, number][];
+  byKind: { operator: number; reseller: number; both: number };
+  attention: { ic: string; tone: string; title: string; sub: string; href: string }[];
+  openRequests: number;
+  services: { n: string; k: string; p95: number; err: number; inst: string; ok: boolean }[];
+}
+
+/** What each onboarding step asks of a new account, for "Biggest drop: …". */
+const FUNNEL_STEP: Record<string, string> = {
+  Approved: 'getting approved',
+  'Stripe connected': 'connecting Stripe',
+  'First site live': 'publishing a first website',
+  'Site on own domain': 'connecting a custom domain'
+};
+const change = (now: number, before: number) => (before > 0 ? (now - before) / before : null);
+const dollars = (cents: number) => (cents >= 1e8 ? compact(cents) : usd(cents));
+
+/** Makana staff: how the platform is doing, and what needs someone's attention. A port of the mockup's `#hq`. */
+export function HqOverview() {
+  const { me } = useMe();
+  const d = useLoad((s) => get<HqOverviewData>('/hq/overview', s), []);
+  if (!me.user.staff) return <p className="muted">Only Makana staff can open HQ.</p>;
+  if (d.error) return <ErrorBox error={d.error} retry={d.reload} />;
+  if (!d.data) return <Loading />;
+  const o = d.data;
+  const gmvChange = change(o.gmv, o.gmvPrev);
+  const feeChange = change(o.fees, o.feesPrev);
+  const top = o.funnel[0]?.[1] ?? 0;
+  // The step that loses the most accounts from the one before it.
+  const drop = o.funnel.slice(1).reduce<[string, number] | null>((best, [label, v], i) => {
+    const lost = o.funnel[i]![1] - v;
+    return lost > 0 && (!best || lost > best[1]) ? [label, lost] : best;
+  }, null);
+  const planMax = Math.max(1, ...o.byPlan.map(([, n]) => n));
+  const kinds: [string, number][] = [
+    ['Operators', o.byKind.operator],
+    ['Resellers', o.byKind.reseller],
+    ['Both', o.byKind.both]
+  ];
+  const kindTotal = kinds.reduce((s, [, n]) => s + n, 0);
+  const cert = o.certProblems[0];
+  return (
+    <>
+      <Crumbs items={[[null, 'Platform overview']]} />
+      <PageHead
+        title={`${plural(o.active, 'active account')} booked ${dollars(o.gmv)} in the last 30 days`}
+        sub="Across every operator and reseller on Makana. Platform fees are what Makana earns on top of plan subscriptions."
+      >
+        <Link to="/hq/requests" cls="btn primary">
+          <Icon n="inbox" />
+          <span>{o.openRequests ? `Review requests · ${o.openRequests}` : 'Review requests'}</span>
+        </Link>
+      </PageHead>
+      <div className="kpis" style={{ marginBottom: 16 }}>
+        <Kpi l="Gross bookings, 30 d" v={dollars(o.gmv)} d={signedPct(gmvChange)} up={(gmvChange ?? 0) >= 0} />
+        <Kpi
+          l={
+            <span title="Each account’s plan percentage of its bookings. Cash sales and refunded fees aren’t taken off yet.">
+              Platform fees, 30 d <span className="tag" style={{ fontSize: 11, lineHeight: '15px', padding: '0 6px' }}>Estimate</span>
+            </span>
+          }
+          v={usd(o.fees)} d={signedPct(feeChange)} up={(feeChange ?? 0) >= 0} />
+        <Kpi l="Subscriptions (MRR)" v={usd(o.mrr)} d={<span className="muted">{[`${num(o.paying)} paying`, o.trials ? `${num(o.trials)} in trial` : ''].filter(Boolean).join(' · ')}</span>} up />
+        <Kpi l="Live websites" v={num(o.liveSites)} d={o.newLiveSites ? `+${num(o.newLiveSites)}` : undefined} up />
+        <Kpi l="Certificate problems" v={num(o.certProblems.length)} d={cert ? (o.certProblems.length > 1 ? `${cert.host} and ${o.certProblems.length - 1} more` : cert.host) : undefined} up={false} />
+      </div>
+      <div className="grid g-main">
+        <div className="stack">
+          <section className="card">
+            <div className="card-h">
+              <h2>Gross bookings by week</h2>
+            </div>
+            <div className="card-b">
+              <Columns data={o.weeks} label="Gross bookings by week" />
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-h">
+              <h2>Onboarding, last 90 days</h2>
+              <span className="muted" style={{ fontSize: 13 }}>
+                Accounts reaching each step
+              </span>
+            </div>
+            <div className="card-b">
+              {o.funnel.map(([label, v]) => (
+                <HBar key={label} name={label} v={v} max={top} label={num(v)} cls="hq" />
+              ))}
+              {(drop || o.dnsWaiting > 0) && (
+                <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
+                  {drop && `Biggest drop: ${FUNNEL_STEP[drop[0]] ?? drop[0].toLowerCase()}.`}
+                  {drop && o.dnsWaiting > 0 && ' '}
+                  {o.dnsWaiting > 0 && `${o.dnsWaiting === 1 ? '1 account has' : `${num(o.dnsWaiting)} accounts have`} DNS pending more than 3 days.`}
+                </p>
+              )}
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-h">
+              <h2>Services</h2>
+              <Link to="/hq/infra" cls="btn sm">
+                <span>Details</span>
+              </Link>
+            </div>
+            <div className="card-b">
+              <div className="health">
+                {o.services.map((s) => (
+                  <div key={s.n} className="svc">
+                    <b>
+                      <Icon n={s.ok ? 'okc' : 'alert'} cls={s.ok ? 'sm up' : 'sm down'} />
+                      {s.n}
+                    </b>
+                    <span>{s.k}</span>
+                    <span>{s.p95 ? `p95 ${num(s.p95)} ms · ${s.err}% errors` : s.inst}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
+        <div className="stack">
+          <section className="card">
+            <div className="card-h">
+              <h2>Needs attention</h2>
+            </div>
+            <div className="card-b flush">
+              {o.attention.length ? (
+                o.attention.map((x, i) => (
+                  <Link key={i} to={x.href} cls="list-row">
+                    <span className={`ico-tile t-${x.tone}`}>
+                      <Icon n={x.ic} />
+                    </span>
+                    <span className="grow">
+                      <b>{x.title}</b>
+                      {x.sub && (
+                        <span className="sub" style={{ display: 'block' }}>
+                          {x.sub}
+                        </span>
+                      )}
+                    </span>
+                  </Link>
+                ))
+              ) : (
+                <Empty icon="okc" title="Nothing needs attention">
+                  Failing payments, Stripe problems, certificates, waiting requests and urgent tickets show up here.
+                </Empty>
+              )}
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-h">
+              <h2>Accounts by plan</h2>
+            </div>
+            <div className="card-b">
+              {o.byPlan.length ? o.byPlan.map(([plan, n]) => <HBar key={plan} name={plan} v={n} max={planMax} label={num(n)} cls="hq" />) : <p className="muted">No accounts yet.</p>}
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-h">
+              <h2>Account types</h2>
+            </div>
+            <div className="card-b">
+              <div className="segbar" role="img" aria-label={kinds.map(([l, n]) => `${l} ${n}`).join(', ')}>
+                {kinds.map(([l, n], i) => (kindTotal && n ? <i key={l} className={`c${i + 1}`} style={{ width: `${(n / kindTotal) * 100}%` }} /> : null))}
+              </div>
+              <div className="legend" style={{ marginTop: 10 }}>
+                {kinds.map(([l, n], i) => (
+                  <span key={l}>
+                    <i className={`c${i + 1}`} />
+                    {l} {num(n)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}
+
 /** HQ pages that aren't built yet, each with its own issue. The API for them already exists. */
 const HQ_PLANNED: Record<string, [title: string, sub: string, icon: string, issue: number]> = {
-  '/hq': ['Platform overview', 'Revenue, bookings and accounts across Makana, and what needs attention.', 'activity', 11],
   '/hq/infra': ['Domains & services', 'Custom domains, certificates and the health of Makana’s services.', 'server', 12],
   '/hq/support': ['Support', 'Tickets from businesses on Makana.', 'buoy', 13],
   '/hq/plans': ['Plans & fees', 'Makana’s plans, booking fees and coupons.', 'wallet', 14],

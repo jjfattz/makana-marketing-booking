@@ -361,6 +361,15 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   assert.equal((await call('GET', '/v1/hq/nav', staff)).json.requests, 0);
   const hq = await call('GET', '/v1/hq/overview', staff);
   assert.equal(hq.json.accounts, 3);
+  assert.deepEqual(
+    hq.json.funnel.map((s: [string, number]) => s.join(':')),
+    ['Requested:2', 'Approved:2', 'Stripe connected:1', 'First site live:0', 'Site on own domain:0'],
+    'the onboarding funnel counts requests and the accounts they became'
+  );
+  assert.equal(hq.json.weeks.length, 12);
+  assert.ok(hq.json.gmv > 0 && hq.json.gmvPrev === 0, 'sales from today count in the last 30 days, none in the 30 before');
+  assert.equal(hq.json.liveSites, hq.json.newLiveSites, 'every live site here was made today (the new ones are still drafts)');
+  assert.equal(hq.json.dnsWaiting, 0);
 });
 
 /* ---------- discounts and gift cards ---------- */
