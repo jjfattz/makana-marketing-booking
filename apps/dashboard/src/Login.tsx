@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { placeholderSvg } from '@makana/themes/placeholders';
 import { startSignIn, verifySignIn } from './api.ts';
-import { Btn, Callout, Field, Icon, Link, Logo } from './ui.tsx';
+import { Btn, Callout, Field, Icon, Link, LogoFull } from './ui.tsx';
 
 export function Login() {
   const [step, setStep] = useState<'email' | 'code'>('email');
@@ -64,12 +64,7 @@ export function Login() {
     <div className="auth">
       <div className="auth-art">
         <span dangerouslySetInnerHTML={{ __html: placeholderSvg('sunset', 'scene') }} style={{ display: 'contents' }} />
-        <span className="brand" style={{ padding: 0 }}>
-          <Logo />
-          <span className="brand-name" style={{ color: '#fff' }}>
-            Makana<small>Booking & sites</small>
-          </span>
-        </span>
+        <LogoFull reversed />
         <p className="q">Tours, bookings and websites in one place.</p>
       </div>
       <div className="auth-form">

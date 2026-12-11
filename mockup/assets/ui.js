@@ -126,7 +126,9 @@ window.MK = window.MK || {};
     const s = Object.entries(P).map(([k, v]) => `<symbol id="i-${k}" viewBox="0 0 24 24">${v}</symbol>`).join('');
     document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true">${s}</svg>`);
   };
-  MK.logo = () => `<span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 18V7l4.5 6L12 7l4.5 6L21 7v11"/></svg></span>`;
+  // brand files: assets/brand, cut from docs/brand/makana-logo-source.png by scripts/make-logo-assets.py
+  MK.logo = () => `<span class="logo" aria-hidden="true"><img src="assets/brand/makana-mark.png" alt=""></span>`;
+  MK.logoFull = (reversed, cls = '') => `<img class="logo-full ${cls}" src="assets/brand/makana-logo${reversed ? '-reversed' : ''}.png" alt="Makana Marketing">`;
 
   /* ---------- scene art for tours (the islands' own colours) ---------- */
   let sceneN = 0;

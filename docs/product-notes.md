@@ -32,6 +32,15 @@ Still to do before launch (#31):
 - Build the public website at `makanamarketing.com`; nothing in this repo serves it yet.
 - Authenticate `makanamarketing.com` in SendGrid (SPF, DKIM, DMARC) and add the deploy's DNS records at Namecheap.
 
+## Brand
+
+The logo, chosen by the owner on 2026-12-11: a gold crown with a white hibiscus inside its centre peak and a teal
+wave under it, over **MAKANA** in navy capitals and **MARKETING** in spaced small capitals between two gold rules.
+The dashboard shows the crown alone in small spots and the whole lockup on the sign-in and request-access pages
+(see "The Makana logo" in `docs/build-plan.md`). The product is still called Makana in the dashboard's wording.
+The designer's file is `docs/brand/makana-logo-source.png`. Still wanted from the designer: an SVG, and a square
+crown-only version for app icons.
+
 ## Platform admin: one app, a separate workspace
 
 Recommendation: build the super admin area into the same dashboard as a separate **Makana HQ** workspace, not as a second app.

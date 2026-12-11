@@ -8,12 +8,16 @@ import { ICONS } from './icon-paths.ts';
 export function Icon({ n, cls = '' }: { n: string; cls?: string }) {
   return <svg className={`i ${cls}`} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS[n] ?? ICONS.dot ?? '' }} />;
 }
+/* Brand files live in public/brand and are cut from docs/brand/makana-logo-source.png by scripts/make-logo-assets.py. */
+/** The crown mark on its own: the sidebar, the workspace switcher and other small spots next to the word "Makana". */
 export const Logo = () => (
   <span className="logo" aria-hidden="true">
-    <svg viewBox="0 0 24 24">
-      <path d="M3 18V7l4.5 6L12 7l4.5 6L21 7v11" />
-    </svg>
+    <img src="/brand/makana-mark.png" alt="" draggable={false} />
   </span>
+);
+/** The full lockup (crown + MAKANA MARKETING). `reversed` has white lettering, for dark backgrounds and photos. */
+export const LogoFull = ({ reversed = false, cls = '' }: { reversed?: boolean; cls?: string }) => (
+  <img className={`logo-full ${cls}`} src={reversed ? '/brand/makana-logo-reversed.png' : '/brand/makana-logo.png'} alt="Makana Marketing" draggable={false} />
 );
 
 /* ---------- small pieces ---------- */
