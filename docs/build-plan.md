@@ -25,14 +25,14 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (112 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (116 tests).
 
 | Area | State |
 |---|---|
 | Brand: the Makana crown logo | Built (2026-12-11). In the open sidebar, the crown mark followed by the white MAKANA MARKETING wordmark (`.brand-word` in `App.tsx`, added the same day at the owner's request); in the icon rail, the crown alone. The crown mark (`Logo` in `apps/dashboard/src/ui.tsx`) also in the workspace switcher, the HQ menu item and the setup page; the full MAKANA MARKETING lockup (`LogoFull`) on the sign-in page (white lettering, over the photo) and the request-access page; the crown as the favicon and Apple touch icon. Same in the mockup. See "The Makana logo" under Decisions |
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
-| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The **Embeds tab** (#19, `EmbedsTab` in `Websites.tsx`): the script tag with the account handle, the calendar and book button with copyable snippets (the tour grid and cart are labelled Planned, #55), a live preview of the real `<makana-calendar>` in the site's theme colours, and **Allowed sites** (add a domain, optionally credited to a reseller partner; remove), which the booking API enforces (see "Embeds and allowed sites" below). The Deploys and editor tabs still need a side-by-side check (#20, #21) |
+| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The **Embeds tab** (#19, `EmbedsTab` in `Websites.tsx`): the script tag with the account handle, the calendar and book button with copyable snippets (the tour grid and cart are labelled Planned, #55), a live preview of the real `<makana-calendar>` in the site's theme colours, and **Allowed sites** (add a domain, optionally credited to a reseller partner; remove), which the booking API enforces (see "Embeds and allowed sites" below). The **Deploys tab** (#20, `DeploysTab` in `Websites.tsx`; it was called Publishing): every build with its Live or Failed pill, what it changed and who (or "Auto · tour change"), the build time and when; **Roll back** and **Roll forward** with the mockup's confirm dialog on the newest 10 builds, which point the site's addresses at that build's files without rebuilding; and the **Publish catalog changes automatically** toggle. The header's Publish button opens the **publish dialog**, which follows the build's real steps. Menus are a card on Pages & URLs now (the mockup has no Menus tab); `?tab=menus` and `?tab=publishing` still land on the right tabs. See "Deploys, rollbacks and auto-publish" below. The editor still needs a side-by-side check (#21) |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
@@ -60,7 +60,7 @@ the PR that finishes it. The list below came from comparing every dashboard page
 For each dashboard page: screenshot it next to the mockup (below), port the mockup's markup, seed whatever data makes
 it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
-**Already matching the mockup** (only data differences): Overview, the Websites list, the website page's header, Overview and Embeds tabs, Point of sale, Orders, the order page, Bookings,
+**Already matching the mockup** (only data differences): Overview, the Websites list, the website page's header, Overview, Embeds and Deploys tabs, Point of sale, Orders, the order page, Bookings,
 Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests, Accounts, Domains & services, Support, Plans & fees and Audit log, and Settings and the tour
 editor (checked earlier).
 
@@ -99,7 +99,9 @@ editor (checked earlier).
     and Cloud CDN logs or Monitoring).
 15. ~~Website page Embeds tab: script, components, allowed sites~~ Done (#19). The tour grid and cart components
     are still planned (#55).
-16. Deploy history with Roll back and auto-publish. #20
+16. ~~Deploy history with Roll back and auto-publish~~ Done (#20). Follow-ups: Pages & URLs in the mockup's two-column
+    layout, with the URL structure card (#57); purge the CDN after a publish or rollback, so changes are live in seconds
+    rather than within 5 minutes (#58).
 17. Editor: page settings panel, and render the desktop preview at desktop width. #21
 
 ### Catalog and polish
@@ -481,4 +483,46 @@ the screenshots. Needs Google Chrome (set
     domains, as the mockup lists them. The mockup's `kaioceanhawaii.com` row shows as a Makana site instead.
   - **Testing locally**: serve a page on another host name such as `http://hotel.localhost:5203` (Chrome resolves
     `*.localhost`) with the script tag from the tab, and allow `hotel.localhost`.
+- **Deploys, rollbacks and auto-publish** (#20; `publishSite`, `restoreVersion`, `pruneVersions`, `pendingList` and
+  `autoPublish` in `services/api/src/sites.ts`, `DeploysTab` and `PublishDialog` in
+  `apps/dashboard/src/pages/Websites.tsx`).
+  - **What a deploy records** (`Deploy` in `packages/core/src/schemas.ts`): `changes`, the labels of what it put live
+    ("About us page", "Sunset Sail & Mai Tai Cruise", "Main menu", "Redirect /old", "New theme: Reef"; the first 20,
+    with `changeCount` for all), worked out by `pendingList` before the build; `null` for a site's first publish and
+    missing on deploys from before #20 (the tab shows "<theme> theme" for those). `byName` (the teammate) or
+    `by: 'auto'` with `auto: 'tour' | 'category'`; `durationMs` from the start to live (local builds take under a
+    second, so they show "<1 s"); `restored` (who made it live again, and when); `pruned`.
+  - **"Publish N changes"** is now `pendingList(...).length`; the count and the rules didn't change (see "Website
+    Overview tab" above).
+  - **Rolling back or forward** (`POST /sites/:s/deploys/:d/restore`, websites full access) sets `site.liveVersion` to
+    that build, marks it live and the old live one superseded, and rewrites the edge's host records. Nothing is
+    rebuilt: live prices and availability come from the API anyway. Only a superseded build whose files are still kept
+    can be restored (live and failed ones get 400, pruned ones 409). Rolling marks `publishedAt` as now, so the header
+    says "v3 · just now". "Publish N changes" then counts from the restored build's time, so the edits made since
+    show as waiting again. (In the seed, v1–v3 are dated back days while the sample catalog is stamped "now", so a
+    rollback there shows a big count; with real data it counts real edits.)
+  - **The newest 10 versions are kept** (`KEPT_VERSIONS`). After each publish, `pruneVersions` deletes the files of
+    older builds (failed ones too, which may have uploaded part of a build) and marks them `pruned`; the tab says "Not
+    kept" instead of offering them. The mockup's "kept for 90 days" isn't true, so the footer says 10 versions.
+  - **Fixed with #20**: the old code deleted `<site>/v<n-10>` as a bare prefix, and on Cloud Storage `<site>/v1` also
+    matches `v10`–`v19` and `v100` on, so publishing v11 would have deleted the live build. Prefixes now end in `/`.
+  - **Auto-publish** (`site.autoPublish`, the tab's toggle, `PATCH /sites/:s`): the job runner (every minute locally,
+    every 5 minutes in production) republishes a live site when its only waiting changes are tours and categories it
+    shows, the newest is 2 minutes old (`AUTO_PUBLISH_QUIET_MS`, so a burst of edits makes one deploy), the live
+    version is the newest good build (a rollback pauses it until the next publish by hand, and the tab says so), and
+    the last automatic try didn't already fail on the same edits. Pages, theme files, menus and settings are never
+    published for you: when any of them is waiting, the catalog edits wait too and go out with the next publish by
+    hand. On for new sites, as in the mockup; sites made before #20 have no field, which means off. A failed automatic
+    publish raises the "Website publish failed" alert like any other.
+  - **The publish dialog** starts the build when it opens and polls `GET /sites/:s/deploys?limit=1` every half
+    second; `publishSite` writes `step` (`render`, `upload`, `switch`) on the deploy as it goes, so the steps are real.
+    A failed deploy keeps the step it stopped at; a theme error stops before there's a deploy, at "Check the theme",
+    with the issues listed. The mockup's "Optimize 118 images" and "Purge CDN cache" steps are left out because the
+    build does neither: photos are uploaded as they are, and Cloud CDN keeps HTML for up to 5 minutes (#58). Closing
+    the dialog doesn't stop the publish.
+  - **Menus moved into Pages & URLs** as the mockup's Menus card (one row per menu: "5 links · 3 in dropdowns", Edit).
+    The rest of that tab's layout is still one column (#57).
+  - The seed gives the main site a history like the mockup's, by real publishes: v1 first publish, v2 the FAQ page by
+    Marcus Bell, v3 a Whale Watch Cruise edit published automatically, v4 (live) the Sunset Sail tour and About page by
+    Leilani. v1–v3 are dated 6 days, 3 days and 26 hours back.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

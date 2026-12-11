@@ -175,7 +175,10 @@ function NewSite({ onClose, onCreated }: { onClose: () => void; onCreated: (s: S
 
 /* ---------- one site ---------- */
 
-type SiteTab = 'overview' | 'pages' | 'design' | 'menus' | 'domains' | 'embeds' | 'publishing';
+/** The mockup's tabs (#20 renamed Publishing to Deploys and moved menus into Pages & URLs, as the mockup has them). */
+type SiteTab = 'overview' | 'pages' | 'design' | 'domains' | 'embeds' | 'deploys';
+/** Links made before #20 still land on the right tab. */
+const OLD_TABS: Record<string, SiteTab> = { menus: 'pages', publishing: 'deploys' };
 
 /** The address visitors reach today: the primary custom domain once it's live, else the free address. */
 export const liveHost = (s: Site) => (s.domains.find((d) => d.primary && d.status === 'active') ?? s.domains.find((d) => d.managed))?.host ?? s.url.replace(/^https?:\/\//, '');
@@ -193,7 +196,8 @@ export function SitePage({ siteId }: { siteId: string }) {
   const { path, go } = useRoute();
   const a = acct.account.id;
   const site = useLoad((s) => get<Site>(`/accounts/${a}/sites/${siteId}`, s), [a, siteId]);
-  const asked = new URLSearchParams(path.split('?')[1]).get('tab') as SiteTab | null;
+  const q = new URLSearchParams(path.split('?')[1]).get('tab');
+  const asked = q ? (OLD_TABS[q] ?? (q as SiteTab)) : null;
   // Reloaded on every tab change and site reload, so edits made in the other tabs and publishes show in the button.
   const status = useLoad((s) => get<SiteStatus>(`/accounts/${a}/sites/${siteId}/status`, s), [a, siteId, asked, site.data]);
   const setTab = (t: SiteTab) => go(`${base}/websites/${siteId}?tab=${t}`, true);
@@ -236,7 +240,7 @@ export function SitePage({ siteId }: { siteId: string }) {
           ) : (
             <Btn icon="out" disabled title="The site isn’t published yet">Visit site</Btn>
           )}
-          {can('websites', 'full') && <PublishButton site={s} onDone={site.reload} label={live && changes ? `Publish ${changes} ${changes === 1 ? 'change' : 'changes'}` : 'Publish'} />}
+          {can('websites', 'full') && <PublishButton site={s} host={host} onDone={site.reload} label={live && changes ? `Publish ${changes} ${changes === 1 ? 'change' : 'changes'}` : 'Publish'} />}
         </div>
       </div>
       <Tabs
@@ -246,53 +250,133 @@ export function SitePage({ siteId }: { siteId: string }) {
           ['overview', 'Overview'],
           ['pages', 'Pages & URLs'],
           ['design', 'Design'],
-          ['menus', 'Menus'],
           ['domains', 'Domains & SSL'],
           ['embeds', 'Embeds'],
-          ['publishing', 'Publishing']
+          ['deploys', 'Deploys']
         ]}
       />
       <div style={{ marginTop: 16 }}>
         {tab === 'overview' && <OverviewTab site={s} status={status.data ?? undefined} onChange={site.reload} onTab={setTab} />}
         {tab === 'pages' && <PagesTab site={s} />}
         {tab === 'design' && <DesignTab site={s} onChange={site.reload} />}
-        {tab === 'menus' && <MenusTab site={s} />}
         {tab === 'domains' && <DomainsTab site={s} onChange={site.reload} />}
         {tab === 'embeds' && <EmbedsTab site={s} />}
-        {tab === 'publishing' && <PublishingTab site={s} />}
+        {tab === 'deploys' && <DeploysTab site={s} onChange={site.reload} />}
       </div>
     </>
   );
 }
 
-export function PublishButton({ site, onDone, label = 'Publish' }: { site: Site; onDone?: (d: Deploy) => void; label?: string }) {
-  const { acct } = useAccount();
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const [issues, setIssues] = useState<CheckIssue[] | null>(null);
-  const publish = async () => {
-    setBusy(true);
-    try {
-      const d = await api<Deploy>('POST', `/accounts/${acct.account.id}/sites/${site.id}/publish`);
-      toast(`Published version ${d.version}`, 'rocket');
-      onDone?.(d);
-    } catch (e) {
-      const det = (e as { details?: { issues?: CheckIssue[] } }).details;
-      if (det?.issues?.length) setIssues(det.issues);
-      else toast((e as Error).message, 'alert');
-    } finally {
-      setBusy(false);
-    }
-  };
+/** The header's Publish button; it opens the publish dialog, which builds the site and shows each step. */
+export function PublishButton({ site, host, onDone, label = 'Publish' }: { site: Site; host: string; onDone?: (d: Deploy) => void; label?: string }) {
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <Btn kind="primary" icon="rocket" busy={busy} onClick={publish}>
+      <Btn kind="primary" icon="rocket" onClick={() => setOpen(true)}>
         {label}
       </Btn>
-      {issues && <IssuesModal issues={issues} onClose={() => setIssues(null)} title="Fix these before publishing" />}
+      {open && <PublishDialog site={site} host={host} onClose={() => setOpen(false)} onDone={onDone} />}
     </>
   );
 }
+
+/**
+ * The publish dialog (MK.A.deploy in mockup/assets/pages-sites.js, #20). It starts the build at once and follows the
+ * real steps: the API records each one on the deploy as it goes (`step` in publishSite, services/api/src/sites.ts),
+ * and the dialog polls the newest deploy while the publish request runs. The mockup's "Optimize images" and "Purge
+ * CDN cache" steps aren't here because the build doesn't do them: images are uploaded as they are, and pages reach
+ * the CDN as its cache runs out (5 minutes).
+ */
+function PublishDialog({ site, host, onClose, onDone }: { site: Site; host: string; onClose: () => void; onDone?: (d: Deploy) => void }) {
+  const { acct } = useAccount();
+  const toast = useToast();
+  const url = `/accounts/${acct.account.id}/sites/${site.id}`;
+  const [d, setD] = useState<Deploy | null>(null);
+  const [result, setResult] = useState<{ ok: Deploy } | { error: string; issues: CheckIssue[] } | null>(null);
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    let running = true;
+    (async () => {
+      // The version before this publish, so the poll knows which deploy is this one.
+      const before = (await get<Deploy[]>(`${url}/deploys?limit=1`).catch(() => []))[0]?.version ?? 0;
+      const poll = async () => {
+        while (running) {
+          const [latest] = await get<Deploy[]>(`${url}/deploys?limit=1`).catch(() => []);
+          if (running && latest && latest.version > before) setD(latest);
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      };
+      void poll();
+      try {
+        const done = await api<Deploy>('POST', `${url}/publish`);
+        setD(done);
+        setResult({ ok: done });
+        toast(`${host} is live · v${done.version}`, 'rocket');
+        onDone?.(done);
+      } catch (e) {
+        const det = (e as { details?: { issues?: CheckIssue[] } }).details;
+        // A failed build keeps the step it stopped at; a theme error stops before there's a deploy at all.
+        const [latest] = await get<Deploy[]>(`${url}/deploys?limit=1`).catch(() => []);
+        if (latest && latest.version > before) setD(latest);
+        setResult({ error: (e as Error).message, issues: det?.issues ?? [] });
+      } finally {
+        running = false;
+      }
+    })();
+    // The publish carries on if the dialog is closed; only the polling stops with it.
+    return () => {
+      running = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const failed = result && 'error' in result;
+  // 0 checks the theme (before the deploy exists), then render, upload and switch; 5 is live.
+  const at = result && 'ok' in result ? 5 : d ? { render: 1, upload: 2, switch: 3 }[d.step ?? 'render'] : 0;
+  const v = d ? `v${d.version}` : 'the new version';
+  const steps = [
+    'Check the theme',
+    d?.pages ? `Render ${num(d.pages)} pages` : 'Render pages',
+    d?.files ? `Upload ${num(d.files)} files to Cloud Storage` : 'Upload to Cloud Storage',
+    'Point your addresses at it',
+    `Live as ${v}`
+  ];
+  const ok = result && 'ok' in result ? result.ok : null;
+  return (
+    <Modal title={`Publish ${host}`} onClose={onClose} foot={<Btn onClick={onClose}>Close</Btn>}>
+      <div className="steps" id="dep-steps">
+        {steps.map((a, i) => {
+          const st = i < at ? 'done' : i === at ? (failed ? 'fail' : 'doing') : '';
+          return (
+            <div key={i} className={`step ${st}`}>
+              <span className="b">{st === 'done' ? <Icon n="check" cls="sm" /> : st === 'fail' ? <Icon n="x" cls="sm" /> : i + 1}</span>
+              <span className="x">
+                <b>{a}</b>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {ok && (
+        <p className="muted" style={{ fontSize: 12.5, marginTop: 14 }}>
+          Built in {buildTime(ok.durationMs ?? 0)} · {bytes(ok.bytes)}. Visitors see the new pages within 5 minutes, as the CDN’s copies run out.
+        </p>
+      )}
+      {result && 'error' in result && (
+        <div className="stack sm" style={{ marginTop: 14 }}>
+          <Callout tone="danger" icon="alert">
+            {result.error.replace(/\.$/, '')}. The live site hasn’t changed.
+          </Callout>
+          {result.issues.length > 0 && <IssueList issues={result.issues} />}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** A build's time as the Deploys tab shows it, like the mockup's: <1 s (local builds), 38 s, 1 min 4 s. */
+const buildTime = (ms: number) => (ms < 1000 ? '<1 s' : ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
 
 export function IssuesModal({ issues, onClose, title }: { issues: CheckIssue[]; onClose: () => void; title: string }) {
   return (
@@ -403,6 +487,7 @@ function PagesTab({ site }: { site: Site }) {
           <Loading />
         )}
       </Card>
+      <MenusCard site={site} />
       <RedirectsCard site={site} list={redirects.data} reload={redirects.reload} />
       {adding && (
         <NewPage
@@ -809,7 +894,11 @@ function DesignTab({ site, onChange }: { site: Site; onChange: () => void }) {
 
 /* ---------- menus ---------- */
 
-function MenusTab({ site }: { site: Site }) {
+/**
+ * The Menus card on Pages & URLs (#20; the mockup has no Menus tab, MK.sitePages in mockup/assets/pages-builder.js):
+ * one row per menu with its link counts and Edit, which opens the menu editor.
+ */
+function MenusCard({ site }: { site: Site }) {
   const { acct, can } = useAccount();
   const a = acct.account.id;
   const menus = useLoad((s) => get<Menu[]>(`/accounts/${a}/sites/${site.id}/menus`, s), [a, site.id]);
@@ -825,25 +914,24 @@ function MenusTab({ site }: { site: Site }) {
       setOpen(m);
     }
   };
+  const count = (m: Menu) => {
+    const sub = m.items.reduce((n, i) => n + (i.items?.length ?? 0), 0);
+    return m.items.length ? `${plural(m.items.length, 'link')} · ${sub} in dropdowns` : 'Empty';
+  };
   return (
     <>
       <Card title="Menus" actions={can('websites', 'full') && <Btn size="sm" icon="plus" onClick={add}>Add menu</Btn>} flush>
         {menus.data ? (
-          <div className="tw">
-            <table className="tbl">
-              <tbody>
-                {menus.data.map((m) => (
-                  <tr key={m.handle} className="link" onClick={() => setOpen(m)}>
-                    <td>
-                      <b>{m.title}</b>
-                      <span className="sub">{m.items.map((i) => i.title).join(', ') || 'Empty'}</span>
-                    </td>
-                    <td className="r muted"><code>{m.handle}</code></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          menus.data.map((m) => (
+            <div key={m.handle} className="list-row">
+              <Icon n="menu" />
+              <span className="grow">
+                <b>{m.title}</b>
+                <span className="sub" style={{ display: 'block' }}>{count(m)}</span>
+              </span>
+              <Btn size="sm" onClick={() => setOpen(m)}>{can('websites', 'full') ? 'Edit' : 'View'}</Btn>
+            </div>
+          ))
         ) : (
           <Loading />
         )}
@@ -1735,57 +1823,153 @@ function AllowSite({ url, resellers, onClose, onDone }: { url: string; resellers
   );
 }
 
-/* ---------- publishing ---------- */
+/* ---------- deploys ---------- */
 
-function PublishingTab({ site }: { site: Site }) {
-  const { acct } = useAccount();
-  const deploys = useLoad((s) => get<Deploy[]>(`/accounts/${acct.account.id}/sites/${site.id}/deploys`, s), [acct.account.id, site.id]);
+/** What a deploy changed, for the Changes column and the roll back dialog. */
+function changesOf(d: Deploy): string {
+  if (d.changes === null) return 'First publish';
+  if (d.changes === undefined) return `${d.themeName} theme`;
+  if (!d.changes.length) return 'Rebuilt with no changes';
+  const total = d.changeCount ?? d.changes.length;
+  const shown = d.changes.slice(0, 3);
+  return total > shown.length ? `${shown.join(', ')} and ${total - shown.length} more` : shown.join(', ');
+}
+const whoOf = (d: Deploy) => (d.auto ? `Auto · ${d.auto} change` : d.byName || d.by);
+
+/**
+ * The Deploys tab (deploys() and MK.A.rollback in mockup/assets/pages-sites.js, #20): every build with its Live or
+ * Failed pill, what it changed and who (or "Auto · tour change"), the build time and when, and Roll back or Roll
+ * forward on the builds that are still kept (the newest 10, KEPT_VERSIONS in services/api/src/sites.ts). Rolling
+ * points the site's addresses at that build's files; nothing is rebuilt. The header's toggle is "Publish catalog
+ * changes automatically" (autoPublish in services/api/src/sites.ts).
+ */
+function DeploysTab({ site, onChange }: { site: Site; onChange: () => void }) {
+  const { acct, can } = useAccount();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const url = `/accounts/${acct.account.id}/sites/${site.id}`;
+  const deploys = useLoad((s) => get<Deploy[]>(`${url}/deploys`, s), [url, site.liveVersion]);
   const [poll, setPoll] = useState(0);
+  const [busy, setBusy] = useState('');
+  const full = can('websites', 'full');
   useEffect(() => {
     if (deploys.data?.some((d) => d.status === 'building')) {
       const t = setTimeout(() => (deploys.reload(), setPoll(poll + 1)), 2000);
       return () => clearTimeout(t);
     }
   }, [deploys.data, poll, deploys]);
+  const list = deploys.data ?? [];
+  const newest = list.reduce((m, d) => Math.max(m, d.version), 0);
+  const live = site.liveVersion;
+  // A rollback is in effect when a newer build than the live one went live before.
+  const rolledBack = live != null && list.some((d) => d.status === 'superseded' && d.version > live);
+  const kept = (d: Deploy) => !d.pruned && d.version > newest - 10;
+  const setAuto = async (on: boolean) => {
+    try {
+      await api('PATCH', url, { autoPublish: on });
+      toast(on ? 'Tour and category edits publish automatically' : 'Tour and category edits wait for you to publish');
+      onChange();
+    } catch (e) {
+      toast((e as Error).message, 'alert');
+    }
+  };
+  const restore = async (d: Deploy) => {
+    const back = live != null && d.version < live;
+    const v = `v${d.version}`;
+    const ok = await confirm({
+      title: `${back ? 'Roll back' : 'Roll forward'} to ${v}?`,
+      body: (
+        <>
+          <p>
+            The site goes {back ? 'back' : 'forward'} to how it was at {v} (“{changesOf(d)}”). Live prices and availability still come from Makana, so they stay current.
+          </p>
+          <p className="notice">{back ? 'You can roll forward again from this list.' : 'You can roll back again from this list.'}</p>
+        </>
+      ),
+      ok: back ? 'Roll back' : 'Roll forward'
+    });
+    if (!ok) return;
+    setBusy(d.id);
+    try {
+      await api('POST', `${url}/deploys/${d.id}/restore`);
+      toast(`${back ? 'Rolled back' : 'Rolled forward'} to ${v} · live within 5 minutes`, 'undo');
+      onChange();
+    } catch (e) {
+      toast((e as Error).message, 'alert');
+    } finally {
+      setBusy('');
+    }
+  };
   return (
-    <Card title="Publish history" flush>
-      {deploys.data ? (
-        deploys.data.length ? (
-          <div className="tw">
-            <table className="tbl stk">
-              <thead>
-                <tr>
-                  <th>Version</th>
-                  <th>Status</th>
-                  <th>Theme</th>
-                  <th>By</th>
-                  <th className="r">Files</th>
-                  <th className="r">When</th>
-                </tr>
-              </thead>
-              <tbody>
-                {deploys.data.map((d) => (
-                  <tr key={d.id}>
-                    <td className="lead"><b>Version {d.version}</b>{d.error && <span className="sub" style={{ color: 'var(--danger)' }}>{d.error}</span>}</td>
-                    <td data-l="Status">
-                      <Pill tone={d.status === 'live' ? 'ok' : d.status === 'failed' ? 'danger' : d.status === 'building' ? 'info' : 'mute'}>{d.status === 'superseded' ? 'Replaced' : d.status[0].toUpperCase() + d.status.slice(1)}</Pill>
-                    </td>
-                    <td data-l="Theme">{d.themeName}</td>
-                    <td data-l="By" className="muted">{d.by}</td>
-                    <td data-l="Files" className="r">{d.files} · {bytes(d.bytes)}</td>
-                    <td data-l="When" className="r muted">{ago(d.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+    <section className="card">
+      <div className="card-h">
+        <h2>Deploy history</h2>
+        <ToggleRow title="Publish catalog changes automatically" on={!!site.autoPublish} onChange={setAuto} disabled={!full} style={{ padding: 0, border: 0 }} />
+      </div>
+      <div className="card-b flush">
+        {deploys.data ? (
+          list.length ? (
+            <Table<Deploy>
+              id="site-deploys"
+              rows={list}
+              cols={[
+                {
+                  l: 'Version',
+                  s: (d) => d.version,
+                  f: (d) => (
+                    <>
+                      <b>v{d.version}</b>
+                      {d.status === 'live' && <> <Pill tone="ok">Live</Pill></>}
+                      {d.status === 'failed' && <> <Pill tone="danger">Failed</Pill></>}
+                      {d.status === 'building' && <> <Pill tone="info">Building</Pill></>}
+                    </>
+                  )
+                },
+                {
+                  l: 'Changes',
+                  s: (d) => changesOf(d),
+                  f: (d) => (
+                    <>
+                      {changesOf(d)}
+                      <span className="sub">{whoOf(d)}</span>
+                      {d.error && <span className="sub" style={{ color: 'var(--danger)' }}>{d.error}</span>}
+                      {d.restored && d.status === 'live' && <span className="sub">Made live again by {d.restored.by} · {ago(d.restored.at)}</span>}
+                    </>
+                  )
+                },
+                { l: 'Build', r: true, s: (d) => d.durationMs ?? 0, f: (d) => (d.durationMs != null ? buildTime(d.durationMs) : '') },
+                { l: 'When', r: true, s: (d) => d.createdAt, f: (d) => ago(d.createdAt) },
+                {
+                  l: '',
+                  r: true,
+                  f: (d) =>
+                    d.status !== 'superseded' || live == null || !full ? null : kept(d) ? (
+                      <Btn size="sm" icon={d.version < live ? 'undo' : 'history'} busy={busy === d.id} disabled={!!busy && busy !== d.id} onClick={() => restore(d)}>
+                        {d.version < live ? 'Roll back' : 'Roll forward'}
+                      </Btn>
+                    ) : (
+                      <span className="muted" style={{ fontSize: 12.5 }} title="Only the newest 10 versions are kept">
+                        Not kept
+                      </span>
+                    )
+                }
+              ]}
+            />
+          ) : (
+            <Empty icon="rocket" title="Not published yet">Publishing builds every page and puts the site live at its address.</Empty>
+          )
         ) : (
-          <Empty icon="rocket" title="Not published yet">Publishing builds every page and puts the site live at its address.</Empty>
-        )
-      ) : (
-        <Loading />
-      )}
-    </Card>
+          <Loading />
+        )}
+      </div>
+      <div className="card-f">
+        <span className="muted" style={{ fontSize: 12.5 }}>
+          {rolledBack && site.autoPublish && <b style={{ color: 'var(--ink)' }}>Automatic publishing is paused while an older version is live; it starts again after your next publish. </b>}
+          Each deploy renders static HTML and uploads it to Cloud Storage; the CDN serves the new pages within 5 minutes. The newest 10 versions are kept for rolling back.
+          {site.autoPublish ? ' Tour and category edits publish on their own a few minutes after the last change, unless other edits are waiting to be published.' : ''}
+        </span>
+      </div>
+    </section>
   );
 }
 
