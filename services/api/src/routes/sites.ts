@@ -4,10 +4,13 @@ import { DomainInput, addDays, can, dayIn, type Order, Menu, PageInput, apexOf, 
 import type { Platform } from '@makana/platform';
 import { presetTemplate, PAGE_PRESETS, PREVIEW_DEFAULTS, themePreview } from '@makana/themes';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
-import { createSite, publishSite, repointMenu, siteTours, siteUrl } from '../sites.ts';
+import { createSite, noteEdit, pendingChanges, publishSite, repointMenu, siteTours, siteUrl } from '../sites.ts';
 import { checkDomain, connectDomain, makePrimary, recordsText, removeDomain, syncHosts } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { siteTraffic, visitDays } from '../visits.ts';
+
+/** Site settings that are built into the pages, so changing one needs a publish (security goes to the edge at once). */
+const BUILT_FIELDS = ['name', 'tours', 'tourPrefix', 'categoryPrefix', 'locale', 'analytics'] as const;
 
 export function siteRoutes(p: Platform, store: ThemeStore) {
   const r = new Hono<Env>();
@@ -71,15 +74,36 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     return c.json(view(site), 201);
   });
   r.get('/sites/:s', need('websites'), async (c) => c.json(view(await loadSite(c.get('account').id, c.req.param('s')))));
+  /**
+   * What the site page's header and Overview tab check (#18): edits since the live version (`pendingChanges`), pages
+   * in the live build's sitemap.xml, and one tour the site sells, which the dashboard asks the public availability
+   * API about to time the booking widget.
+   */
+  r.get('/sites/:s/status', need('websites'), async (c) => {
+    const acct = c.get('account');
+    const site = await loadSite(acct.id, c.req.param('s'));
+    const [changes, tours, sitemap] = await Promise.all([
+      pendingChanges(p, acct, site),
+      siteTours(p, acct.id, site),
+      site.liveVersion != null ? p.sites.get(`${site.id}/v${site.liveVersion}/sitemap.xml`).catch(() => null) : null
+    ]);
+    return c.json({
+      changes,
+      sitemap: sitemap ? (sitemap.toString('utf8').match(/<url>/g) ?? []).length : null,
+      tours: tours.length,
+      tour: tours[0]?.slug ?? null
+    });
+  });
   r.patch('/sites/:s', need('websites', 'full'), async (c) => {
     const a = c.get('account').id;
     const site = await loadSite(a, c.req.param('s'));
     const b = await body(c, SitePatch);
     const next = { ...site, ...b, updatedAt: nowIso() };
     await p.db.set(P.site(a, site.id), next);
-    // Force HTTPS and HSTS travel to the edge on the host records.
+    // Force HTTPS and HSTS travel to the edge on the host records; the rest goes into the pages at the next publish.
     if (b.security) await syncHosts(p, a, site.id);
-    return c.json(view(next));
+    if (BUILT_FIELDS.some((k) => k in b && JSON.stringify(b[k]) !== JSON.stringify(site[k]))) await noteEdit(p, a, site.id, 'settings');
+    return c.json(view((await p.db.get<Site>(P.site(a, site.id))) ?? next));
   });
 
   /* ---------- domains ---------- */
@@ -210,6 +234,7 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     if (!pg) throw notFound('Page not found');
     if (pg.system) throw badRequest(`“${pg.title}” is part of every site and can’t be deleted`);
     await p.db.delete(P.page(a, site.id, pg.id));
+    if (pg.status === 'published') await noteEdit(p, a, site.id, `page-deleted:${pg.id}`);
     return c.json({ ok: true });
   });
 
@@ -221,11 +246,13 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     const b = await body(c, Menu);
     if (b.handle !== c.req.param('handle')) throw badRequest('The menu handle in the body must match the address');
     await p.db.set(P.menu(a, site.id, b.handle), b);
+    await noteEdit(p, a, site.id, `menu:${b.handle}`);
     return c.json(b);
   });
   r.delete('/sites/:s/menus/:handle', need('websites', 'full'), async (c) => {
     const a = c.get('account').id;
     await p.db.delete(P.menu(a, c.req.param('s'), c.req.param('handle')));
+    await noteEdit(p, a, c.req.param('s'), `menu:${c.req.param('handle')}`);
     return c.json({ ok: true });
   });
 
@@ -244,6 +271,7 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
   });
   r.delete('/sites/:s/redirects/:id', need('websites', 'full'), async (c) => {
     await p.db.delete(P.redirect(c.get('account').id, c.req.param('s'), c.req.param('id')));
+    await noteEdit(p, c.get('account').id, c.req.param('s'), `redirect-deleted:${c.req.param('id')}`);
     return c.json({ ok: true });
   });
 

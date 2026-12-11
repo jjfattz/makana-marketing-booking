@@ -311,6 +311,16 @@ export interface SiteTraffic extends Omit<SiteVisits, 'prevVisits'> {
   pages: { path: string; visits: number; orders: number; rate: number }[];
   otherVisits: number;
 }
+/** GET /sites/:s/status (#18): what the site page's header and Overview tab check besides traffic. */
+export interface SiteStatus {
+  /** Edits since the live version (pendingChanges in services/api/src/sites.ts); null when never published. */
+  changes: number | null;
+  /** Pages listed in the live build's sitemap.xml; null when never published. */
+  sitemap: number | null;
+  /** Tours the site sells, and the slug of one of them for the booking widget check. */
+  tours: number;
+  tour: string | null;
+}
 export interface Deploy {
   id: string;
   version: number;

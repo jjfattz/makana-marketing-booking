@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { placeholderSvg } from '@makana/themes/placeholders';
 import { Crumbs, useAccount } from '../App.tsx';
-import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteCard, type SiteDomain, type SiteVisits, type Theme } from '../api.ts';
+import { API_URL, api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteCard, type SiteDomain, type SiteStatus, type SiteTraffic, type SiteVisits, type Theme } from '../api.ts';
 import { Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, IconBtn, Link, Loading, Modal, PageHead, Pill, PopMenu, Seg, Tabs, ago, bytes, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
-import { ToggleRow, copyText, num, pct } from '../kit.tsx';
+import { Columns, Kpi, Table, ToggleRow, copyText, num, pct, plural, signedPct, usd } from '../kit.tsx';
 
 /* ---------- list ---------- */
 
@@ -175,34 +175,70 @@ function NewSite({ onClose, onCreated }: { onClose: () => void; onCreated: (s: S
 
 /* ---------- one site ---------- */
 
-/** Overview is the mockup's first tab; it opens on Pages & URLs until Overview has the stats, health and top pages (#18). */
 type SiteTab = 'overview' | 'pages' | 'design' | 'menus' | 'domains' | 'publishing';
 
+/** The address visitors reach today: the primary custom domain once it's live, else the free address. */
+export const liveHost = (s: Site) => (s.domains.find((d) => d.primary && d.status === 'active') ?? s.domains.find((d) => d.managed))?.host ?? s.url.replace(/^https?:\/\//, '');
+/** A custom domain still being connected (records, certificate or a problem before it ever went live). */
+const connecting = (s: Site) => s.domains.find((d) => !d.managed && d.status !== 'active' && !d.liveAt);
+
+/**
+ * One website (R.site in mockup/assets/pages-sites.js): Live / Setting up and SSL pills above the name, the address with
+ * the live version and when it was published, Visit site, and Publish with the edits waiting (GET /sites/:s/status).
+ * It opens on Overview (#18), or on Domains & SSL for a site that isn't live while its domain is still connecting, as
+ * the mockup does for Kona Night Dives.
+ */
 export function SitePage({ siteId }: { siteId: string }) {
   const { acct, base, can } = useAccount();
   const { path, go } = useRoute();
   const a = acct.account.id;
   const site = useLoad((s) => get<Site>(`/accounts/${a}/sites/${siteId}`, s), [a, siteId]);
-  const tab = (new URLSearchParams(path.split('?')[1]).get('tab') as SiteTab) || 'pages';
+  const asked = new URLSearchParams(path.split('?')[1]).get('tab') as SiteTab | null;
+  // Reloaded on every tab change and site reload, so edits made in the other tabs and publishes show in the button.
+  const status = useLoad((s) => get<SiteStatus>(`/accounts/${a}/sites/${siteId}/status`, s), [a, siteId, asked, site.data]);
   const setTab = (t: SiteTab) => go(`${base}/websites/${siteId}?tab=${t}`, true);
   if (site.error) return <ErrorBox error={site.error} retry={site.reload} />;
   if (!site.data) return <Loading />;
   const s = site.data;
+  const live = s.liveVersion != null;
+  const tab: SiteTab = asked || (!live && connecting(s) ? 'domains' : 'overview');
+  const [sslWords, sslTone] = sslPill(s) ?? ['SSL active', 'ok'];
+  // Where the site is now once it's live; before that, the address it's being set up for, as on its card.
+  const host = live ? liveHost(s) : cardHost(s);
+  const changes = status.data?.changes ?? 0;
   return (
     <>
-      <Crumbs items={[[`${base}/websites`, 'Websites'], [null, s.name]]} />
-      <PageHead
-        title={s.name}
-        sub={
-          <a className="a-link" href={s.url} target="_blank" rel="noreferrer">
-            {s.url.replace(/^https?:\/\//, '')} <Icon n="out" cls="sm" />
-          </a>
-        }
-      >
-        {s.liveVersion != null ? <Pill tone="ok">Live · version {s.liveVersion}</Pill> : <Pill tone="mute">Not published yet</Pill>}
-        {sslPill(s) && <Pill tone={sslPill(s)![1]}>{sslPill(s)![0]}</Pill>}
-        {can('websites', 'full') && <PublishButton site={s} onDone={site.reload} />}
-      </PageHead>
+      <Crumbs items={[[`${base}/websites`, 'Websites'], [null, host]]} />
+      <div className="ph">
+        <div className="t">
+          <div className="row tight" style={{ marginBottom: 6 }}>
+            {live ? <Pill tone="ok">Live</Pill> : <Pill tone="warn">Setting up</Pill>}
+            <Pill tone={sslTone}>{sslWords}</Pill>
+          </div>
+          <h1>{s.name}</h1>
+          <p>
+            {live ? (
+              <a className="nowrap" style={{ textDecoration: 'underline' }} href={s.url} target="_blank" rel="noreferrer">
+                {host}
+              </a>
+            ) : (
+              <span className="nowrap">{host}</span>
+            )}{' '}
+            · {live ? `v${s.liveVersion} · ${ago(s.publishedAt)}` : 'Not published yet'}
+          </p>
+        </div>
+        <div className="row">
+          {live ? (
+            <a className="btn" href={s.url} target="_blank" rel="noreferrer">
+              <Icon n="out" />
+              <span>Visit site</span>
+            </a>
+          ) : (
+            <Btn icon="out" disabled title="The site isn’t published yet">Visit site</Btn>
+          )}
+          {can('websites', 'full') && <PublishButton site={s} onDone={site.reload} label={live && changes ? `Publish ${changes} ${changes === 1 ? 'change' : 'changes'}` : 'Publish'} />}
+        </div>
+      </div>
       <Tabs
         value={tab}
         onChange={setTab}
@@ -216,7 +252,7 @@ export function SitePage({ siteId }: { siteId: string }) {
         ]}
       />
       <div style={{ marginTop: 16 }}>
-        {tab === 'overview' && <OverviewTab site={s} onChange={site.reload} />}
+        {tab === 'overview' && <OverviewTab site={s} status={status.data ?? undefined} onChange={site.reload} onTab={setTab} />}
         {tab === 'pages' && <PagesTab site={s} />}
         {tab === 'design' && <DesignTab site={s} onChange={site.reload} />}
         {tab === 'menus' && <MenusTab site={s} />}
@@ -1262,23 +1298,174 @@ const GA4_RE = /^G-[A-Z0-9]{6,12}$/;
 const PIXEL_RE = /^\d{10,20}$/;
 
 /**
- * The site's Overview tab (overview() in mockup/assets/pages-sites.js). For now it holds the mockup's Analytics card
- * (#17); visits, booking rate, top pages and health are #18 and are labelled planned here until then.
+ * The site's Overview tab (overview() in mockup/assets/pages-sites.js, #18): KPIs, visits per day and top pages from
+ * the site's beacons (GET /sites/:s/traffic, services/api/src/visits.ts), the Health card from real checks, and the
+ * Analytics card (#17). Page speed and the CDN's cache share aren't measured yet, so they say planned. A site that
+ * isn't live gets the mockup's callout instead of the numbers.
  */
-function OverviewTab({ site, onChange }: { site: Site; onChange: () => void }) {
-  const { base } = useAccount();
+function OverviewTab({ site, status, onChange, onTab }: { site: Site; status: SiteStatus | undefined; onChange: () => void; onTab: (t: SiteTab) => void }) {
+  const { acct } = useAccount();
+  const live = site.liveVersion != null;
+  const traffic = useLoad((s) => (live ? get<SiteTraffic>(`/accounts/${acct.account.id}/sites/${site.id}/traffic?days=30`, s) : Promise.resolve(null)), [acct.account.id, site.id, live]);
+  const free = site.domains.find((d) => d.managed)?.host ?? liveHost(site);
+  const health = <HealthCard site={site} status={status} />;
+  const analytics = <AnalyticsCard site={site} onChange={onChange} />;
+  if (!live) {
+    const domainsLink = (
+      <button type="button" className="a-link" style={{ font: 'inherit', fontWeight: 700 }} onClick={() => onTab('domains')}>
+        Domains & SSL
+      </button>
+    );
+    return (
+      <div className="stack">
+        <Callout tone="warn" icon="alert">
+          {connecting(site) ? (
+            <>This site isn’t live yet. Finish connecting the domain in {domainsLink}; once you publish, it’s also at {free}.</>
+          ) : (
+            <>This site isn’t live yet. Publish it to put it live at {liveHost(site)}. To use your own domain, connect it in {domainsLink}.</>
+          )}
+        </Callout>
+        <div className="grid g-main">
+          <div className="stack">{health}</div>
+          <div className="stack">{analytics}</div>
+        </div>
+      </div>
+    );
+  }
+  const t = traffic.data;
+  const change = (now: number, before: number) => (before ? (now - before) / before : null);
+  const visitsChange = t ? change(t.visits, t.prev.visits) : null;
+  const revenueChange = t && t.revenue != null && t.prev.revenue != null ? change(t.revenue, t.prev.revenue) : null;
+  const ratePts = t && t.prev.visits ? (t.rate - t.prev.rate) * 100 : null;
+  const series = (t?.series ?? []).map((d, i, all) => ({ label: fmtDay(`${d.day}T12:00:00`), short: String(Number(d.day.slice(8))), v: d.visits, partial: i === all.length - 1 }));
   return (
     <div className="grid g-main">
       <div className="stack">
-        <Callout icon="activity">
-          <b>Planned for this tab:</b> visits per day, booking rate, revenue from the site, top pages and the site’s health. Until then, the{' '}
-          <Link cls="a-link" to={`${base}/websites`}>Websites list</Link> shows each site’s visits and booking rate for the last 30 days.
-        </Callout>
+        {traffic.error && <ErrorBox error={traffic.error} retry={traffic.reload} />}
+        <div className="kpis">
+          <Kpi l="Visits, 30 d" v={t ? num(t.visits) : '…'} d={visitsChange != null ? signedPct(visitsChange) : undefined} up={(visitsChange ?? 0) >= 0} />
+          <Kpi l="Booking rate" v={t ? pct(t.rate) : '…'} d={ratePts != null ? `${ratePts >= 0 ? '+' : '−'}${Math.abs(ratePts).toFixed(1)} pts` : undefined} up={(ratePts ?? 0) >= 0} />
+          {(!t || t.revenue != null) && <Kpi l="Revenue from site" v={t ? usd(t.revenue ?? 0) : '…'} d={revenueChange != null ? signedPct(revenueChange) : undefined} up={(revenueChange ?? 0) >= 0} />}
+          <div className="kpi">
+            <span className="l">Largest paint</span>
+            <span className="v muted">Planned</span>
+            <span className="d muted" style={{ fontWeight: 500 }}>Page speed isn’t measured yet</span>
+          </div>
+        </div>
+        <section className="card">
+          <div className="card-h">
+            <h2>Visits per day</h2>
+          </div>
+          <div className="card-b">{t ? <Columns data={series} label="Visits per day" money={false} height={200} /> : <Loading />}</div>
+        </section>
+        <section className="card">
+          <div className="card-h">
+            <h2>Top pages</h2>
+          </div>
+          <div className="card-b flush">
+            {t ? (
+              <Table<SiteTraffic['pages'][number]>
+                id="site-top-pages"
+                rows={t.pages}
+                limit={5}
+                stack={false}
+                cols={[
+                  { l: 'Page', k: 'path', f: (r) => <code>{r.path}</code> },
+                  { l: 'Visits', k: 'visits', r: true, f: (r) => num(r.visits) },
+                  { l: 'Booked', k: 'rate', r: true, f: (r) => pct(r.rate) }
+                ]}
+                empty={<Empty icon="activity" title="No visits in the last 30 days">Visits show here once people open the published site.</Empty>}
+              />
+            ) : (
+              <Loading />
+            )}
+          </div>
+        </section>
       </div>
       <div className="stack">
-        <AnalyticsCard site={site} onChange={onChange} />
+        {health}
+        {analytics}
       </div>
     </div>
+  );
+}
+
+type Check = [icon: string, tone: string, title: string, detail: ReactNode];
+
+/**
+ * The mockup's Health card, from real checks: SSL and DNS from the site's domains (services/api/src/domains.ts),
+ * the booking widget by timing the public availability API the calendar uses (routes/book.ts), and search indexing
+ * from the live build's sitemap.xml. The CDN's cache share isn't measured, so that row says planned.
+ */
+function HealthCard({ site, status }: { site: Site; status: SiteStatus | undefined }) {
+  const { acct } = useAccount();
+  const live = site.liveVersion != null;
+  const [widget, setWidget] = useState<{ ms: number } | { error: string } | null>(null);
+  const tour = status?.tour ?? null;
+  useEffect(() => {
+    if (!tour) return;
+    const ctl = new AbortController();
+    const t0 = performance.now();
+    fetch(`${API_URL}/v1/book/${acct.account.id}/tours/${encodeURIComponent(tour)}/sessions?site=${site.id}&days=7`, { signal: ctl.signal, cache: 'no-store' })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || `It answered ${r.status}`);
+        setWidget({ ms: Math.round(performance.now() - t0) });
+      })
+      .catch((e: Error) => !ctl.signal.aborted && setWidget({ error: e.message }));
+    return () => ctl.abort();
+  }, [acct.account.id, site.id, tour]);
+
+  const custom = site.domains.filter((d) => !d.managed);
+  const live2 = custom.filter((d) => d.status === 'active');
+  const broken = custom.find((d) => d.status === 'error');
+  const waiting = custom.find((d) => d.status === 'pending-dns');
+  const issuing = custom.find((d) => d.status === 'issuing-certificate');
+  const ssl: Check = !custom.length
+    ? ['okc', 'up', 'SSL certificate', `Makana’s certificate covers ${liveHost(site)} · renews automatically`]
+    : broken
+      ? ['xc', 'down', 'SSL certificate', `${broken.host}: ${broken.problem || 'the certificate couldn’t be issued'}`]
+      : waiting
+        ? ['clock', 'warn', 'SSL certificate', `Issued once ${waiting.host} points to Makana`]
+        : issuing
+          ? ['clock', 'warn', 'SSL certificate', `Google is issuing the certificate for ${issuing.host}, usually within 30 minutes`]
+          : ['okc', 'up', 'SSL certificate', 'Google-managed · renews automatically'];
+  const needed = custom.flatMap((d) => (d.records ?? []).filter((r) => r.required));
+  const pointing = live2.flatMap((d) => (d.records ?? []).filter((r) => r.required && r.purpose === 'point'));
+  const types = [...new Set(pointing.map((r) => r.type))];
+  const dns: Check = !custom.length
+    ? ['okc', 'up', 'DNS', 'Free address · managed by Makana']
+    : broken?.liveAt
+      ? ['xc', 'down', 'DNS', `${broken.host} no longer points to Makana`]
+      : waiting
+        ? ['clock', 'warn', 'DNS', `${needed.filter((r) => r.found).length} of ${needed.length} records found · checked every few minutes`]
+        : ['okc', 'up', 'DNS', types.length ? `${types.length > 1 ? `${types.slice(0, -1).join(', ')} and ${types.at(-1)}` : types[0]} ${pointing.length === 1 ? 'record points' : 'records point'} to Makana` : 'Records point to Makana'];
+  const cdn: Check = ['info', 'muted', 'CDN', 'Cloud CDN · cache hit rate planned'];
+  const booking: Check = !status
+    ? ['clock', 'muted', 'Booking widget', 'Checking…']
+    : !status.tours
+      ? ['alert', 'warn', 'Booking widget', 'This site sells no active tours, so the calendar has nothing to show']
+      : !widget
+        ? ['clock', 'muted', 'Booking widget', 'Checking…']
+        : 'ms' in widget
+          ? ['okc', 'up', 'Booking widget', `Availability API responding in ${widget.ms} ms`]
+          : ['xc', 'down', 'Booking widget', `Availability API didn’t answer: ${widget.error}`];
+  const search: Check = !live || status?.sitemap == null
+    ? ['info', 'muted', 'Search indexing', live ? 'Checking…' : 'A sitemap is made when the site is published']
+    : ['okc', 'up', 'Search indexing', `Sitemap lists ${plural(status.sitemap, 'page')} · linked from robots.txt`];
+  return (
+    <Card title="Health">
+      {[ssl, dns, cdn, booking, search].map(([ic, tone, a, b]) => (
+        <div className="check" key={a}>
+          <Icon n={ic} cls={tone} />
+          <span>
+            <b style={{ fontWeight: 600 }}>{a}</b>
+            <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>
+              {b}
+            </span>
+          </span>
+        </div>
+      ))}
+    </Card>
   );
 }
 

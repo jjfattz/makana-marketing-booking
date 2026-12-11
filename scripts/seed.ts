@@ -373,6 +373,14 @@ const kona = await makeSite('Kona Night Dives', 'kona-night-dives', { host: 'kon
 // The Kona site only sells the night snorkel; the main site keeps the old sunset URL working.
 await call(owner, 'PATCH', `${A}/sites/${kona.site.id}`, { tours: [tourId.manta!] });
 await call(owner, 'POST', `${A}/sites/${main.site.id}/redirects`, { from: '/tours/sunset-cruise', to: '/tours/sunset-sail-mai-tai-cruise' });
+// Two more edits after the main site's live version, so its page offers "Publish 3 changes" as in the mockup (#18):
+// the redirect above, the Private events page made public, and a search description for the FAQ.
+{
+  const pages = await call<{ id: string; path: string }[]>(owner, 'GET', `${A}/sites/${main.site.id}/pages`);
+  const id = (path: string) => pages.find((x) => x.path === path)!.id;
+  await call(owner, 'PATCH', `${A}/sites/${main.site.id}/pages/${id('/private-events')}`, { status: 'published' });
+  await call(owner, 'PATCH', `${A}/sites/${main.site.id}/pages/${id('/faq')}`, { seo: { description: 'Answers about check-in, weather, what to bring and cancellations for Kai Ocean Adventures tours on Oʻahu.' } });
+}
 // Visits for reports and the website pages: one stats doc per day, as the sites' beacons write them (visits.ts in the
 // API), spread over each site's published pages: the home page most, then tour pages, then the rest.
 const pageWeights = async (site: Site) => {
