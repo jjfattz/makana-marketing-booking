@@ -103,7 +103,17 @@ editor (checked earlier).
 19. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
     from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
     policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
-20. **Docs and deploy**: keep this file current; deploy only when the user asks.
+20. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
+    current" below); deploy only when the user asks.
+
+## Keeping the docs current
+
+**Every pull request updates the docs, always.** This file is the context each new session starts from, so a pull
+request isn't finished until the docs say what it changed: the Status row and date, What's left (strike through what's
+done, add what you found), new Conventions and Decisions with their reasons, and anything left unfinished, faked or
+estimated. `README.md`, `docs/product-notes.md` and `infra/README.md` change in the same pull request when it touches
+what they cover. If nothing needs changing, the PR description says why. The full checklist is in `AGENTS.md`, which
+`CLAUDE.md` loads; the pull request template repeats it.
 
 ## Comparing with the mockup
 

@@ -32,7 +32,8 @@ Data is kept in `.data/`. Stop `npm run dev` before `npm run seed -- --reset`, w
 ## Where the build stands
 
 `docs/build-plan.md` has the current status, a prioritized list of what's left, the conventions and the decisions.
-Start there. To compare a dashboard page with the mockup, see "Comparing with the mockup" in that file
+Start there. **Every pull request updates the docs** with whatever the next session needs to know (see `AGENTS.md`).
+To compare a dashboard page with the mockup, see "Comparing with the mockup" in that file
 (`scripts/compare/`).
 
 ## Check it
@@ -54,6 +55,6 @@ npm run build     # the dashboard's static build, in apps/dashboard/dist
 | `packages/platform` | Firestore, Cloud Storage, SendGrid, Stripe, Twilio and token adapters, with local versions |
 | `packages/themes` | The Liquid theme engine, theme check, publishing, and the Harbor theme |
 | `infra` | Google Cloud deployment (Terraform, Dockerfile). Not applied yet: see `infra/README.md` |
-| `docs` | `build-plan.md` (status, what's left, conventions, decisions), `product-notes.md` |
+| `docs` | `build-plan.md` (status, what's left, conventions, decisions), `product-notes.md`. Agent rules are in `AGENTS.md` (loaded by `CLAUDE.md`) |
 | `scripts` | `dev.ts`, `seed.ts`, `make-staff.ts`, `compare/` (screenshots of dashboard pages next to the mockup) |
 | `mockup` | The original clickable mockup (vanilla JS) |
