@@ -195,7 +195,7 @@ export function Welcome() {
     [
       'globe',
       'Launch your website',
-      `Pick a template. It goes live on ${free ?? 'your free makana.site address'}; connect your own domain any time.`,
+      `Pick a template. It goes live on ${free ?? 'your free makana.marketing address'}; connect your own domain any time.`,
       sites.data.some((x) => x.status === 'live'),
       <Btn onClick={() => go(`${base}/websites`)}>Choose template</Btn>
     ],

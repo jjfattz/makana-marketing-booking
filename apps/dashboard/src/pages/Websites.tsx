@@ -99,7 +99,7 @@ function NewSite({ onClose, onCreated }: { onClose: () => void; onCreated: (s: S
         <Field label="Free address" hint="You can connect your own domain later.">
           <div className="affix r">
             <input className="in" value={handle} onChange={(e) => (setTouched(true), setHandle(slugify(e.target.value).slice(0, 40)))} />
-            <span>.makana.site</span>
+            <span>.makana.marketing</span>
           </div>
         </Field>
       </div>

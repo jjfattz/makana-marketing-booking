@@ -1,6 +1,8 @@
 # Makana: build plan
 
 The real product, built from the mockup in `mockup/` and the decisions in `docs/product-notes.md`. The template language is Liquid.
+**Domains**: Makana is `makanamarketing.com` (`app.` for the dashboard, `api.` for the API); free customer websites are
+`<handle>.makana.marketing`. Details in "Domains" in `docs/product-notes.md`.
 **The goal for the dashboard is a faithful port of the mockup**: same markup, class names, wording and layout, filled with
 real data. Where a mockup feature isn't real yet, the product says so ("planned") instead of pretending.
 
@@ -66,6 +68,8 @@ editor (checked earlier).
    merchant-of-record choice for resale (`on_behalf_of` = the seller) with Stripe, and add the "Send Stripe onboarding
    link" button to the HQ Accounts drawer (#10).
 5. **Custom domains**: DNS checks, certificates, the Domains & SSL tab, the "Domain or SSL problem" alert. #7
+   Also: redirect the bare `makana.marketing` to `makanamarketing.com` and reserve handles such as `www`, `app`,
+   `api` and `help` (see "Domains" in `docs/product-notes.md`).
 6. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
 7. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
    decision on how Makana collects plan fees. #9

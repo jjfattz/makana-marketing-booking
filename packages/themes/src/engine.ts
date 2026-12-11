@@ -27,7 +27,7 @@ export interface RenderOptions {
   assetUrl: (path: string) => string;
   /** Adds editor hooks (section ids, click-to-select) to the page. */
   designMode?: boolean;
-  /** Where forms post, e.g. https://api.makana.app/v1/forms/<site id> */
+  /** Where forms post, e.g. https://api.makanamarketing.com/v1/forms/<site id> */
   formAction?: string;
   /** Script URL for <makana-*> booking components. */
   componentsUrl?: string;
@@ -738,7 +738,7 @@ export class ThemeRenderer {
       page_title: title,
       page_description: description,
       canonical_url: `${this.site.globals.site.url}${req.path}`,
-      powered_by_link: '<a href="https://makana.app" rel="nofollow" target="_blank">Booking by Makana</a>'
+      powered_by_link: '<a href="https://makanamarketing.com" rel="nofollow" target="_blank">Booking by Makana</a>'
     };
     scope.linklists = scope.menus;
     try {

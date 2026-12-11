@@ -335,7 +335,7 @@ function RequestDrawer({ r, plans, onClose, onChange, onDone, onApprove }: { r: 
             <Field label="Free address">
               <div className="affix">
                 <input className="in" value={sub} onChange={(e) => setSub(freeAddress(e.target.value))} aria-label="Free address" />
-                <span className="after">.makana.site</span>
+                <span className="after">.makana.marketing</span>
               </div>
             </Field>
           </>
@@ -495,7 +495,7 @@ function ProvisionModal({ p, onClose }: { p: Provisioning; onClose: () => void }
           steps={[
             ['Create workspace', 'Account record, default roles, owner seat'],
             ['Create Stripe connected account', 'Express account · the owner finishes onboarding'],
-            ['Create website', 'Free .makana.site address'],
+            ['Create website', 'Free .makana.marketing address'],
             ['Load starter content', 'Email & SMS messages, Hawaii GET tax rate'],
             ['Email the owner how to sign in', '']
           ]}

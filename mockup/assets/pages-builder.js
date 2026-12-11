@@ -782,7 +782,7 @@ ${fields.join('\n')}
     MK.closeLayer(); redraw(); MK.toast('Template created. Assign it on each tour’s Pages & SEO tab.', 'layers');
   };
   A['ed-preview'] = () => {
-    const th = theme(); const url = `https://preview.makana.site/${E.site === 'main' ? 'kai-ocean' : E.site}/${th.id}-${(E.undo.length + 4096).toString(16)}`;
+    const th = theme(); const url = `https://preview.makana.marketing/${E.site === 'main' ? 'kai-ocean' : E.site}/${th.id}-${(E.undo.length + 4096).toString(16)}`;
     MK.modal(`Preview ${esc(th.name)}`, `<div class="row" style="gap:18px;align-items:flex-start;flex-wrap:nowrap"><div style="width:120px;flex:none">${MK.qr(url)}</div><div class="stack sm"><p>Anyone with this link sees the draft, including changes you haven’t published. It stops working after 7 days.</p><div class="copy-box" data-copy="${url}" style="display:flex;gap:6px;align-items:center"><code style="flex:1">${url}</code><button class="btn ghost sm" type="button" data-act="copy" aria-label="Copy link">${icon('copy', 'sm')}</button></div>${MK.check('Show a “Preview” bar on the page', true)}${MK.check('Ask for a password', false)}<p class="notice">Scan the code to check it on your phone.</p></div></div>`, `${btn('Close', { act: 'close' })}${btn('Open preview', { kind: 'primary', icon: 'out', act: 'done', data: { msg: 'Opens the draft in a new tab' } })}`);
   };
   A['ed-publish'] = () => {

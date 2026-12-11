@@ -21,9 +21,9 @@
   };
   MK.A['site-new'] = () => MK.modal('Add a website', `
     <div><div class="lbl" style="margin-bottom:8px">Start from a template</div><div class="grid g3">${[['Harbor', '#0f3b4c', '#ff7a59', 'sunset'], ['Reef', '#0b5876', '#f2b632', 'reef'], ['Summit', '#3b4a36', '#e2553f', 'ridge']].map(([n, a, b, s], i) => `<label class="opt ${i === 0 ? 'on' : ''}" style="display:grid;gap:8px;padding:8px"><div class="mini-site" style="--sb:${a};--sa:${b};border-radius:6px"><div class="mn"><i></i><i></i><i></i><b></b></div><div class="hero">${MK.scene(s)}<div class="cap"><i></i><b></b></div></div></div><span class="row tight"><input type="radio" name="tpl"${i === 0 ? ' checked' : ''}><b>${n}</b></span></label>`).join('')}</div></div>
-    <div class="fgrid">${MK.field('Site name', MK.input('sn', 'Kailua Kayak Days'), '', 'full')}${MK.field('Free address', `<div class="affix">${MK.input('ss', 'kailua-kayak')}<span class="after">.makana.site</span></div>`, 'You can connect your own domain next.', 'full')}${MK.field('Show tours from', MK.select('sc', ['All categories', 'Paddle & kayak', 'Snorkel & dive'], 'Paddle & kayak'), '', 'full')}</div>`,
+    <div class="fgrid">${MK.field('Site name', MK.input('sn', 'Kailua Kayak Days'), '', 'full')}${MK.field('Free address', `<div class="affix">${MK.input('ss', 'kailua-kayak')}<span class="after">.makana.marketing</span></div>`, 'You can connect your own domain next.', 'full')}${MK.field('Show tours from', MK.select('sc', ['All categories', 'Paddle & kayak', 'Snorkel & dive'], 'Paddle & kayak'), '', 'full')}</div>`,
     `${btn('Cancel', { act: 'close' })}${btn('Create site', { kind: 'primary', act: 'site-create' })}`, { wide: true });
-  MK.A['site-create'] = () => { MK.closeLayer(); MK.toast('Building kailua-kayak.makana.site · about 30 seconds'); };
+  MK.A['site-create'] = () => { MK.closeLayer(); MK.toast('Building kailua-kayak.makana.marketing · about 30 seconds'); };
 
   R.site = {
     param: true, nav: 'websites',
@@ -42,7 +42,7 @@
   };
 
   function overview(s) {
-    if (s.id === 'kona') return MK.callout('This site isn’t live yet. Finish connecting the domain in <b>Domains & SSL</b>; the preview stays available at kona-night-dives.makana.site.', 'warn', 'alert');
+    if (s.id === 'kona') return MK.callout('This site isn’t live yet. Finish connecting the domain in <b>Domains & SSL</b>; the preview stays available at kona-night-dives.makana.marketing.', 'warn', 'alert');
     const days = MK.series(30, 11, 610).map((d) => ({ ...d, partial: false }));
     MK._visits = days;
     return `<div class="grid g-main"><div class="stack">
@@ -68,7 +68,7 @@
     }
     return `<div class="grid g-main"><section class="card"><div class="card-h"><h2>Domains</h2>${btn('Connect a domain', { size: 'sm', icon: 'plus', act: 'dom-new' })}</div><div class="card-b flush">${MK.table([
       { l: 'Domain', f: (r) => `<b>${r[0]}</b>` }, { l: 'Role', k: 1 }, { l: 'SSL', f: (r) => pill(r[2], 'ok') }, { l: 'DNS', f: (r) => pill(r[3], 'ok') }],
-      [[s.domain, 'Primary', 'Active · renews Feb 26', 'Verified'], [`www.${s.domain.replace(/^whales\./, '')}`, s.id === 'main' ? 'Redirects to primary' : 'Redirects to primary', 'Active', 'Verified'], [`${s.id === 'main' ? 'kai-ocean' : 'kai-whales'}.makana.site`, 'Free Makana address', 'Active', 'Managed']])}</div></section>
+      [[s.domain, 'Primary', 'Active · renews Feb 26', 'Verified'], [`www.${s.domain.replace(/^whales\./, '')}`, s.id === 'main' ? 'Redirects to primary' : 'Redirects to primary', 'Active', 'Verified'], [`${s.id === 'main' ? 'kai-ocean' : 'kai-whales'}.makana.marketing`, 'Free Makana address', 'Active', 'Managed']])}</div></section>
       <div class="stack">${card('Security', `${MK.toggleRow('hsts', 'Force HTTPS', 'Redirect every http:// request', true)}${MK.toggleRow('hs2', 'HSTS', 'Tell browsers to always use HTTPS', true)}`)}</div></div>`;
   }
   MK.A['dns-check'] = (el) => {

@@ -60,13 +60,13 @@
       <div class="row tight">${pill(r.status, reqTone[r.status])}<span class="muted" style="font-size:13px">Received ${MK.rel(r.ago)} through the request form</span></div>
       <dl class="dl"><dt>Contact</dt><dd>${esc(r.name)} · ${esc(r.email)}</dd><dt>Phone</dt><dd class="nowrap">${esc(r.phone)}</dd><dt>Type</dt><dd>${esc(r.type)}</dd><dt>Location</dt><dd>${esc(r.loc)}</dd><dt>Sells</dt><dd>${esc(r.sells)}</dd><dt>Volume</dt><dd>${esc(r.volume)}</dd><dt>Uses today</dt><dd>${esc(r.cur)}</dd><dt>Website</dt><dd>${esc(r.web)}</dd></dl>
       <div><h3 style="margin-bottom:6px">Automatic checks</h3>${checks.map(([a, b], i) => `<div class="check">${icon(r.checks[i] ? 'okc' : 'alert', r.checks[i] ? 'up' : '')}<span><b style="font-weight:600">${a}</b><span class="muted" style="display:block;font-size:12.5px">${r.checks[i] ? esc(b) : 'Couldn’t confirm · review by hand'}</span></span></div>`).join('')}</div>
-      <div class="fgrid">${MK.field('Plan', MK.select('rq-plan', ['Starter', 'Growth', 'Pro'], r.volume.startsWith('1,000') ? 'Pro' : 'Growth'))}${MK.field('Free address', `<div class="affix">${MK.input('rq-sub', slug)}<span class="after">.makana.site</span></div>`)}${MK.field('Internal note', `<textarea class="ta" style="min-height:70px" placeholder="Only Makana staff see this"></textarea>`, '', 'full')}</div>`,
+      <div class="fgrid">${MK.field('Plan', MK.select('rq-plan', ['Starter', 'Growth', 'Pro'], r.volume.startsWith('1,000') ? 'Pro' : 'Growth'))}${MK.field('Free address', `<div class="affix">${MK.input('rq-sub', slug)}<span class="after">.makana.marketing</span></div>`)}${MK.field('Internal note', `<textarea class="ta" style="min-height:70px" placeholder="Only Makana staff see this"></textarea>`, '', 'full')}</div>`,
       `${btn('Decline', { kind: 'ghost danger', act: 'req-set', data: { id: r.id, v: 'Declined' } })}${btn('Ask for info', { act: 'req-set', data: { id: r.id, v: 'Needs info' } })}${r.status === 'Approved' ? btn('Open account', { kind: 'primary', href: '#hq-accounts' }) : btn('Approve and create account', { kind: 'primary', icon: 'check', act: 'req-approve', data: { id: r.id } })}`);
   };
   MK.A['req-set'] = (el) => { const r = D.requests.find((x) => x.id === el.dataset.id); r.status = el.dataset.v; MK.closeLayer(); MK.render(); MK.toast(el.dataset.v === 'Declined' ? `${r.biz} declined · polite email sent` : `Asked ${r.name} for more information`); };
   MK.A['req-approve'] = (el) => {
     const r = D.requests.find((x) => x.id === el.dataset.id);
-    const steps = [['Create workspace', 'Account record, default roles, owner seat'], ['Create Stripe connected account', 'Express account · onboarding link for the owner'], ['Create website storage', 'Bucket folder and free .makana.site address on the load balancer'], ['Load starter content', 'Templates, email & SMS messages, Hawaii GET tax rate'], [`Email ${esc(r.name)} a sign-in code`, esc(r.email)]];
+    const steps = [['Create workspace', 'Account record, default roles, owner seat'], ['Create Stripe connected account', 'Express account · onboarding link for the owner'], ['Create website storage', 'Bucket folder and free .makana.marketing address on the load balancer'], ['Load starter content', 'Templates, email & SMS messages, Hawaii GET tax rate'], [`Email ${esc(r.name)} a sign-in code`, esc(r.email)]];
     MK.modal(`Creating ${esc(r.biz)}`, `<div class="steps" id="prov">${steps.map(([a, b], i) => `<div class="step ${i === 0 ? 'doing' : ''}"><span class="b">${i + 1}</span><span class="x"><b>${a}</b><span>${b}</span></span></div>`).join('')}</div><p class="muted" style="font-size:12.5px">Runs as a provisioning job. Safe to close; it continues in the background and retries failed steps.</p>`, btn('Close', { act: 'close' }));
     let i = 0;
     const iv = setInterval(() => {
@@ -232,7 +232,7 @@
         ['card', 'Connect Stripe to get paid', 'Takes about 5 minutes. Guests pay you directly; payouts go to your bank.', st.stripe, btn('Connect with Stripe', { kind: 'primary', act: 'wz', data: { k: 'stripe' } })],
         ['compass', 'Add your first tour', 'Start from scratch, or import tours and availability from a spreadsheet.', st.tour, `${btn('Create tour', { act: 'wz', data: { k: 'tour' } })}${btn('Import', { kind: 'ghost', icon: 'upload', act: 'cust-import' })}`],
         ['percent', 'Check taxes and fees', 'Hawaii GET 4.712% is already set for you.', 1, ''],
-        ['globe', 'Launch your website', 'Pick a template. It goes live on hanalei-bay-paddle.makana.site; connect your own domain any time.', st.site, btn('Choose template', { act: 'wz', data: { k: 'site' } })],
+        ['globe', 'Launch your website', 'Pick a template. It goes live on hanalei-bay-paddle.makana.marketing; connect your own domain any time.', st.site, btn('Choose template', { act: 'wz', data: { k: 'site' } })],
         ['userplus', 'Invite your team', 'Reps, guides and your accountant each get their own role.', 0, btn('Invite', { kind: 'ghost', href: '#team' })]
       ];
       const done = items.filter((x) => x[3]).length;
@@ -246,7 +246,7 @@
   MK.A.wz = (el) => {
     const k = el.dataset.k;
     if (k === 'stripe') { el.disabled = true; el.querySelector('span').textContent = 'Opening Stripe…'; setTimeout(() => { MK.ui.wz.stripe = 1; MK.render(); MK.toast('Stripe connected · payouts on'); }, 1200); return; }
-    MK.ui.wz[k] = 1; MK.render(); MK.toast(k === 'tour' ? 'Tour created as a draft' : 'Website live on hanalei-bay-paddle.makana.site');
+    MK.ui.wz[k] = 1; MK.render(); MK.toast(k === 'tour' ? 'Tour created as a draft' : 'Website live on hanalei-bay-paddle.makana.marketing');
   };
   /* ---------- HQ dialogs ---------- */
   MK.A['hq-create-go'] = () => {
