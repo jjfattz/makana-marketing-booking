@@ -72,6 +72,7 @@ if (!process.argv.includes('--no-jobs')) {
     runJobs(p)
       .then((n) => {
         if (n.reminders + n.thanks + n.expired + n.summaries) console.log(`  jobs: ${n.reminders} reminders, ${n.thanks} thank-yous, ${n.expired} expired links, ${n.summaries} summaries`);
+        if (n.published) console.log(`  jobs: ${n.published} ${n.published === 1 ? 'website' : 'websites'} published with catalog changes`);
       })
       .catch((e) => console.error('jobs:', e));
   setTimeout(tick, 5_000);

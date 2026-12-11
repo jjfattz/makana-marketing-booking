@@ -172,7 +172,7 @@ export function themeRoutes(p: Platform, store: ThemeStore) {
     const a = c.get('account').id;
     const site = await loadSite(a, s);
     const theme = await loadTheme(a, s, t);
-    const deploy = await publishSite(p, store, c.get('account'), site, c.get('user').email, theme.id);
+    const deploy = await publishSite(p, store, c.get('account'), site, { email: c.get('user').email, name: c.get('user').name }, theme.id);
     if (site.mainThemeId !== theme.id) {
       await p.db.transaction(async (tx) => {
         const old = site.mainThemeId ? await tx.get<Theme>(P.theme(a, s, site.mainThemeId)) : null;

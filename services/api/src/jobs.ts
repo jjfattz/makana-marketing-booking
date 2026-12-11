@@ -1,7 +1,8 @@
 /**
  * Scheduled work, run every few minutes: guest reminders and thank-you messages, alerts for payment links that
  * expired unpaid, each teammate's daily summary, Stripe transfers that failed, custom domain checks (DNS records,
- * certificates, and removing the certificates of removed domains), and Makana plan changes that wait for renewal. Cloud Scheduler calls
+ * certificates, and removing the certificates of removed domains), websites that publish catalog changes automatically (#20),
+ * and Makana plan changes that wait for renewal. Cloud Scheduler calls
  * POST /internal/jobs in production; the local dev server runs it every minute. Each step marks its work before sending, so overlapping or repeated
  * runs never send the same message twice.
  */
@@ -13,16 +14,18 @@ import { retryDue } from './webhooks.ts';
 import { retryTransfers } from './connect.ts';
 import { checkAccountDomains, cleanupCerts } from './domains.ts';
 import { billingJobs } from './billing.ts';
+import { autoPublish } from './sites.ts';
+import { ThemeStore } from './theme-store.ts';
 
 const H = 36e5;
-export type JobCounts = { reminders: number; thanks: number; expired: number; summaries: number; domains: number };
+export type JobCounts = { reminders: number; thanks: number; expired: number; summaries: number; domains: number; published: number };
 
-export async function runJobs(p: Platform, now = Date.now()): Promise<JobCounts> {
-  const total: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0, domains: 0 };
+export async function runJobs(p: Platform, now = Date.now(), store = new ThemeStore(p)): Promise<JobCounts> {
+  const total: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0, domains: 0, published: 0 };
   for (const acct of await p.db.list<Account>('accounts')) {
     if (acct.status !== 'active') continue;
     try {
-      const n = await accountJobs(p, acct, now);
+      const n = await accountJobs(p, acct, now, store);
       for (const k of Object.keys(total) as (keyof JobCounts)[]) total[k] += n[k];
     } catch (e) {
       console.error(`jobs: account ${acct.id}:`, (e as Error).message);
@@ -36,11 +39,14 @@ export async function runJobs(p: Platform, now = Date.now()): Promise<JobCounts>
   return total;
 }
 
-async function accountJobs(p: Platform, acct: Account, now: number): Promise<JobCounts> {
+async function accountJobs(p: Platform, acct: Account, now: number, store: ThemeStore): Promise<JobCounts> {
   const a = acct.id;
   const today = dayIn(acct.timezone, now);
   const tours = await p.db.list<Tour>(P.tours(a));
-  const n: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0, domains: 0 };
+  const n: JobCounts = { reminders: 0, thanks: 0, expired: 0, summaries: 0, domains: 0, published: 0 };
+
+  /* ---------- websites: publish catalog changes automatically (#20) ---------- */
+  n.published = await autoPublish(p, store, acct, now).catch((e) => (console.error(`jobs: auto-publish ${a}:`, (e as Error).message), 0));
 
   /* ---------- reminders and thank-yous ---------- */
   const bookings = await p.db.list<Booking>(P.bookings(a), { where: [['date', '>=', addDays(today, -3)], ['date', '<=', addDays(today, 1)]] });

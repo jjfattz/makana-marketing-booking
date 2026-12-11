@@ -329,8 +329,8 @@ export const Check = ({ label, on, onChange, disabled }: { label: ReactNode; on:
     {label}
   </label>
 );
-export const ToggleRow = ({ title, sub, on, onChange, disabled }: { title: ReactNode; sub?: ReactNode; on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) => (
-  <div className="toggle-row">
+export const ToggleRow = ({ title, sub, on, onChange, disabled, style }: { title: ReactNode; sub?: ReactNode; on: boolean; onChange: (v: boolean) => void; disabled?: boolean; style?: React.CSSProperties }) => (
+  <div className="toggle-row" style={style}>
     <div className="tx">
       <b>{title}</b>
       {sub && <span>{sub}</span>}

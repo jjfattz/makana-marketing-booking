@@ -4,7 +4,7 @@ import { AccountSettings, DomainInput, addDays, can, dayIn, embedDomain, hostCov
 import type { Platform } from '@makana/platform';
 import { presetTemplate, PAGE_PRESETS, PREVIEW_DEFAULTS, themePreview } from '@makana/themes';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
-import { createSite, noteEdit, pendingChanges, publishSite, repointMenu, siteTours, siteUrl } from '../sites.ts';
+import { createSite, noteEdit, pendingChanges, publishSite, repointMenu, restoreVersion, siteTours, siteUrl } from '../sites.ts';
 import { checkDomain, connectDomain, makePrimary, recordsText, removeDomain, syncHosts } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { siteTraffic, visitDays } from '../visits.ts';
@@ -164,12 +164,20 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
 
   r.post('/sites/:s/publish', need('websites', 'full'), async (c) => {
     const site = await loadSite(c.get('account').id, c.req.param('s'));
-    const d = await publishSite(p, store, c.get('account'), site, c.get('user').email);
+    const d = await publishSite(p, store, c.get('account'), site, { email: c.get('user').email, name: c.get('user').name });
     return c.json(d);
   });
+  /** The Deploys tab (#20), newest first; `?limit=1` is what the publish dialog polls for its steps. */
   r.get('/sites/:s/deploys', need('websites'), async (c) => {
-    const list = await p.db.list<Deploy>(P.deploys(c.get('account').id, c.req.param('s')), { orderBy: ['version', 'desc'], limit: 30 });
+    const limit = Math.min(30, Math.max(1, Number(c.req.query('limit')) || 30));
+    const list = await p.db.list<Deploy>(P.deploys(c.get('account').id, c.req.param('s')), { orderBy: ['version', 'desc'], limit });
     return c.json(list);
+  });
+  /** Roll back or forward to an earlier build that's still kept (#20); nothing is rebuilt. */
+  r.post('/sites/:s/deploys/:d/restore', need('websites', 'full'), async (c) => {
+    const site = await loadSite(c.get('account').id, c.req.param('s'));
+    const u = c.get('user');
+    return c.json(await restoreVersion(p, c.get('account'), site.id, c.req.param('d'), u.name || u.email));
   });
 
   /* ---------- pages ---------- */

@@ -241,6 +241,8 @@ export interface Site {
   mainThemeId: string;
   liveVersion: number | null;
   publishedAt: string | null;
+  /** Publish catalog changes automatically (#20); missing (off) on sites made before it. */
+  autoPublish?: boolean;
   tours: 'all' | string[];
   tourPrefix: string;
   categoryPrefix: string;
@@ -347,7 +349,20 @@ export interface Deploy {
   /** Pages in the build; missing on deploys made before #16. */
   pages?: number;
   error?: string;
+  /** The teammate's email, or `auto` for an automatic publish of catalog changes (#20). */
   by: string;
+  byName?: string;
+  auto?: 'tour' | 'category';
+  /** What it changed (labels, the first 20); null for the first publish; missing on deploys made before #20. */
+  changes?: string[] | null;
+  changeCount?: number;
+  /** Where a build is while it runs (the publish dialog's steps). */
+  step?: 'render' | 'upload' | 'switch';
+  durationMs?: number;
+  /** The last time someone rolled back or forward to it. */
+  restored?: { by: string; at: string };
+  /** Its files were deleted (only the newest 10 versions are kept). */
+  pruned?: boolean;
   createdAt: string;
 }
 export interface Member {

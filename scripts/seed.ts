@@ -19,6 +19,7 @@ import {
   sampleCategories,
   sampleTours,
   sessionsOn,
+  type Account,
   type AccountSettings,
   type AuditEntry,
   type Booking,
@@ -36,7 +37,7 @@ import {
 } from '@makana/core';
 import { MemoryStore, platformFromEnv, type BillingInvoice } from '@makana/platform';
 import { PLACEHOLDERS, placeholderFile } from '@makana/themes';
-import { createApi, createAccount, connectedRef, userForEmail, P, booking } from '@makana/api';
+import { createApi, createAccount, connectedRef, publishSite, userForEmail, P, booking, ThemeStore } from '@makana/api';
 
 const dir = process.env.DATA_DIR ?? '.data';
 if (process.argv.includes('--reset')) rmSync(dir, { recursive: true, force: true });
@@ -368,6 +369,29 @@ async function setLook(S: string, themeId: string, look: { brand: string; accent
   await call(owner, 'PUT', `${T}/template?name=index`, { json: index });
 }
 const main = await makeSite('Kai Ocean Adventures', 'kai-ocean', { host: 'kaioceanhawaii.com', www: true, live: true }, true);
+// The main site's deploy history (#20), made by real publishes so the Deploys tab looks like the mockup's: Marcus
+// publishes the FAQ page, a Whale Watch Cruise edit publishes itself (auto-publish), and Leilani publishes the Sunset
+// Sail tour and the About page. The edits re-save what's there, so only the timestamps move. The older deploys are
+// dated back afterwards (the live one keeps its real time, which "Publish N changes" counts from).
+const mainLive = await (async () => {
+  const S = `${A}/sites/${main.site.id}`;
+  const pages = await call<{ id: string; path: string; title: string }[]>(owner, 'GET', `${S}/pages`);
+  const page = (path: string) => pages.find((x) => x.path === path)!;
+  const marcusUser = await userForEmail(p, 'marcus@kaiocean.example');
+  const marcus = (await p.issuer.issue({ uid: marcusUser.id, email: marcusUser.email, staff: false })).token;
+  await call(marcus, 'PATCH', `${S}/pages/${page('/faq').id}`, { title: page('/faq').title });
+  await call(marcus, 'POST', `${S}/publish`);
+  const whale = await call(owner, 'GET', `${A}/tours/${tourId.whale}`);
+  await call(owner, 'PATCH', `${A}/tours/${tourId.whale}`, { name: whale.name });
+  const acct = (await p.db.get<Account>(P.account(a)))!;
+  await publishSite(p, new ThemeStore(p), acct, (await p.db.get<Site>(P.site(a, main.site.id)))!, { auto: 'tour' });
+  const sunset = await call(owner, 'GET', `${A}/tours/${tourId.sunset}`);
+  await call(owner, 'PATCH', `${A}/tours/${tourId.sunset}`, { name: sunset.name });
+  await call(owner, 'PATCH', `${S}/pages/${page('/about').id}`, { title: page('/about').title });
+  const live = await call(owner, 'POST', `${S}/publish`);
+  for (const [v, min] of [[1, 60 * 24 * 6], [2, 60 * 24 * 3], [3, 60 * 26]] as const) await p.db.update(P.deploy(a, main.site.id, `v${v}`), { createdAt: ago(min) });
+  return live as { version: number; files: number };
+})();
 const whales = await makeSite('Whale Season 2026–27', 'whales', { host: 'whales.kaioceanhawaii.com', www: false, live: true }, true, { brand: '#173f5c', accent: '#f2b632', scene: 'whale' });
 const kona = await makeSite('Kona Night Dives', 'kona-night-dives', { host: 'konanightdives.com', www: true, live: false }, false, { brand: '#0b1d3a', accent: '#7fd3ff', scene: 'night' });
 // The Kona site only sells the night snorkel; the main site keeps the old sunset URL working.
@@ -858,7 +882,7 @@ const NOTIFS: (Omit<Notification, 'id' | 'readBy' | 'at' | 'events'> & { events?
   { ic: 'shield', tone: 'warn', kind: 'Websites', title: 'konanightdives.com is waiting on DNS', body: 'We can’t see the A record yet. Most registrars update within an hour.', href: '/websites', events: ['domain'], m: 45, read: false },
   { ic: 'dollar', tone: 'ok', kind: 'Payments', title: 'Payout of $18,442.16 is on the way', body: 'Expected in your bank account ending 4021 tomorrow.', href: '/settings/payments', events: ['payout'], m: 180, read: true },
   { ic: 'refresh', tone: 'info', kind: 'Bookings', title: 'Kona Reef Co. updated availability', body: 'Manta Ray Night Snorkel: Tuesdays are now closed through January.', href: tourHref('manta'), events: ['supplier'], m: 260, read: true },
-  { ic: 'rocket', tone: 'ok', kind: 'Websites', title: `kaioceanhawaii.com published (v${main.deploy?.version ?? 1})`, body: 'Deployed by Leilani Kahale', href: `/websites/${main.site.id}`, m: 300, read: true },
+  { ic: 'rocket', tone: 'ok', kind: 'Websites', title: `kaioceanhawaii.com published (v${mainLive.version})`, body: 'Deployed by Leilani Kahale', href: `/websites/${main.site.id}`, m: 300, read: true },
   { ic: 'xc', tone: 'danger', kind: 'Payments', title: `Refund issued · #${o4595.id}`, body: `Weather cancellation, full refund of ${usd(o4595.refunded)} to Olivia Brooks.`, href: `/orders/${o4595.id}`, events: ['cancel'], m: 1300, read: true },
   { ic: 'userplus', tone: 'info', kind: 'System', title: 'Priya Shah accepted your invite', body: 'Role: Accountant', href: '/settings/team', m: 1500, read: true },
   { ic: 'mail', tone: 'mute', kind: 'System', title: 'Reminder emails sent', body: '86 guests received their 24-hour reminder for tomorrow’s departures.', href: '/settings/emails', m: 1560, read: true },
@@ -995,7 +1019,7 @@ const bookings = await p.db.list<Booking>(P.bookings(a));
 console.log(`
 Seeded Kai Ocean Adventures in ${((performance.now() - t0) / 1000).toFixed(1)} s:
   ${orders.length} orders (#${Math.min(...orders.map((o) => o.number))}–#${Math.max(...orders.map((o) => o.number))}), ${bookings.length} bookings, ${pool.length + REAL.length} customers
-  Main site version ${main.deploy?.version}, ${main.deploy?.files} files
+  Main site version ${mainLive.version}, ${mainLive.files} files
 
   Dashboard   ${p.config.dashboardUrl}
   Live site   ${main.url}

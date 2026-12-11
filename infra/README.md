@@ -30,11 +30,16 @@ Each service runs as its own service account with only what it needs: the edge c
 host names, but can't write anything or send email; only the API and sign-in service can read the SendGrid key.
 
 **Scheduled work.** Guest reminders (24 h and 2 h before), thank-you emails, expired payment-link alerts, teammates'
-daily summaries and webhook retries run in `services/api/src/jobs.ts`. Cloud Scheduler (`makana-jobs`) calls
+daily summaries, webhook retries and websites that publish catalog changes automatically (#20) run in
+`services/api/src/jobs.ts`. Cloud Scheduler (`makana-jobs`) calls
 `POST /internal/jobs` on the API's Cloud Run address every 5 minutes with an OIDC token from its own service account,
 which is the only extra identity allowed to invoke the API. API Gateway never forwards `/internal`, and the route
 answers only when `JOBS_ENABLED=1` (set on the API service). Every step marks its work first, so overlapping runs are
-safe. Locally, `npm run dev` runs the same jobs every minute.
+safe. Locally, `npm run dev` runs the same jobs every minute. Because of the 5-minute schedule, an automatic publish
+reaches a live site 2 to 7 minutes after the last tour or category edit.
+
+**Published builds** live in the sites bucket as `<site>/v<version>/…`. Only the newest 10 versions per site are kept
+(older folders are deleted after each publish, so a rollback can only go that far back). Nothing to set up.
 
 **Guest pages.** API Gateway forwards `/pay/*` (payment links) and `/b/*` (the signed "manage booking" page linked
 from every guest email) to the API.

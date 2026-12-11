@@ -276,6 +276,12 @@ export const Site = z.object({
   mainThemeId: z.string().default(''),
   liveVersion: z.number().int().nullable().default(null),
   publishedAt: isoDate.nullable().default(null),
+  /**
+   * Publish catalog changes automatically (#20): tour and category edits republish the site from the job runner once
+   * they've been quiet for 2 minutes, but only when nothing else is waiting to be published and the site isn't rolled
+   * back (`autoPublish` in services/api/src/sites.ts). On for new sites; missing (off) on sites made before #20.
+   */
+  autoPublish: z.boolean().default(false),
   /** Which tours this site sells: every active tour, or a chosen list. */
   tours: z.union([z.literal('all'), z.array(z.string())]).default('all'),
   tourPrefix: slugString.default('tours'),
@@ -369,7 +375,26 @@ export const Deploy = z.object({
   /** Pages in the build (home, tours, categories, the site's own pages); missing on deploys made before #16. */
   pages: z.number().int().optional(),
   error: z.string().optional(),
+  /** The teammate's email, or `auto` for an automatic publish of catalog changes (#20). */
   by: z.string(),
+  /** The teammate's name when the deploy was made (#20). */
+  byName: z.string().optional(),
+  /** What set off an automatic publish (#20): a tour or category edit. */
+  auto: z.enum(['tour', 'category']).optional(),
+  /**
+   * What this deploy changed on the live site (#20), as labels from `pendingList` in services/api/src/sites.ts (the
+   * first 20; `changeCount` has them all). null for the site's first publish. Missing on deploys made before #20.
+   */
+  changes: z.array(z.string()).nullable().optional(),
+  changeCount: z.number().int().optional(),
+  /** Where a build is while it runs, or where it stopped when it failed, for the publish dialog's steps (#20). */
+  step: z.enum(['render', 'upload', 'switch']).optional(),
+  /** How long the build took, from the start to live (#20). */
+  durationMs: z.number().int().optional(),
+  /** The last time someone rolled back or forward to this version (#20). */
+  restored: z.object({ by: z.string(), at: isoDate }).optional(),
+  /** Its files were deleted (only the newest 10 versions are kept), so it can't be rolled back to (#20). */
+  pruned: z.boolean().optional(),
   createdAt: isoDate
 });
 export type Deploy = z.infer<typeof Deploy>;
@@ -395,7 +420,7 @@ export const TourPatch = patchOf(TourInput);
 export const CategoryInput = Category.omit({ id: true, createdAt: true, updatedAt: true });
 export const CategoryPatch = patchOf(CategoryInput);
 export const SiteInput = z.object({ name: text(120).min(1), handle: handleString.optional() });
-export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true, security: true, analytics: true }));
+export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true, security: true, analytics: true, autoPublish: true }));
 export const DomainInput = z.object({ host: z.string().trim().min(1).max(260), www: z.boolean().default(true) });
 export const PageInput = z.object({
   title: text(140).min(1),

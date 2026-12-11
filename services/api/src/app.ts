@@ -53,7 +53,7 @@ export function createApi(p: Platform, opts: { origins?: string[]; store?: Theme
   // and Cloud Run lets only the scheduler's and the gateway's identities in, so this is reachable only by the scheduler.
   app.post('/internal/jobs', async (c) => {
     if (process.env.JOBS_ENABLED !== '1') return c.json({ error: { message: 'Not found' } }, 404);
-    const done = await runJobs(p);
+    const done = await runJobs(p, Date.now(), store);
     await visits.flush();
     return c.json(done);
   });
