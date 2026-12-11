@@ -107,7 +107,8 @@ editor (checked earlier).
     from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
     policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
 22. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
-    current" below); deploy only when the user asks.
+    current" below). After opening a pull request, wait for the merge and pull it into local `main` (see "After you
+    open a pull request" in `AGENTS.md`); deploying and anything else risky is done by the user from detailed steps.
 
 ## Keeping the docs current
 
@@ -117,6 +118,10 @@ done, add what you found), new Conventions and Decisions with their reasons, and
 estimated. `README.md`, `docs/product-notes.md` and `infra/README.md` change in the same pull request when it touches
 what they cover. If nothing needs changing, the PR description says why. The full checklist is in `AGENTS.md`, which
 `CLAUDE.md` loads; the pull request template repeats it.
+
+**After a pull request is open**, the session waits for the merge (a check every 30 seconds for 2 minutes, then it
+waits for the user to say "merged"), pulls `main` into the local checkout and runs the safe follow-up steps. Risky
+steps, such as deploying or resetting data, go to the user as detailed instructions. Details in `AGENTS.md`.
 
 ## Comparing with the mockup
 
