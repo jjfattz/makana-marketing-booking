@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Crumbs, useMe } from '../App.tsx';
 import { api, get } from '../api.ts';
-import { Check, Columns, Dl, HBar, Kpi, Sel, Steps, Table, ToggleRow, Two, compact, copyText, firstName, num, plural, rel, signedPct, usd, useQuery, type Bar } from '../kit.tsx';
-import { Btn, Callout, Drawer, Empty, ErrorBox, Field, Icon, Link, Loading, Modal, PageHead, Pill, PopMenu, Tabs, ago, money, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
+import { Check, Columns, Dl, HBar, Kpi, Sel, Steps, Table, ToggleRow, Two, compact, copyText, firstName, num, plural, rel, signedPct, usd, useQuery, useTick, type Bar } from '../kit.tsx';
+import { Avatar, Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, Link, Loading, Modal, PageHead, Pill, PopMenu, Tabs, ago, money, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 
 /** One row of `GET /hq/accounts` (`accountStats` in services/api/src/routes/hq.ts). */
 interface Acct {
@@ -861,9 +861,317 @@ export function HqInfra() {
   );
 }
 
+/* ---------- support ---------- */
+
+/** One `hqTickets` document (`SupportTicket` in packages/core/src/booking.ts). */
+interface Ticket {
+  id: string;
+  number: number;
+  subject: string;
+  accountId: string;
+  accountName: string;
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  status: 'open' | 'waiting' | 'solved';
+  assignee: string;
+  email: string;
+  messages: { by: string; text: string; at: string; internal: boolean; staff: boolean }[];
+  createdAt: string;
+  updatedAt: string;
+}
+interface SupportSession {
+  uid: string;
+  who: string;
+  accountId: string;
+  accountName: string;
+  startedAt: string;
+  lastSeenAt: string;
+}
+interface Staff {
+  id: string;
+  name: string;
+  email: string;
+}
+
+const PRIORITY: Record<Ticket['priority'], [string, string]> = { low: ['Low', 'mute'], normal: ['Normal', 'info'], high: ['High', 'danger'], urgent: ['Urgent', 'danger'] };
+const TICKET_STATUS: Record<Ticket['status'], [string, string]> = { open: ['Open', 'warn'], waiting: ['Waiting on customer', 'mute'], solved: ['Solved', 'ok'] };
+const PRIORITIES = Object.keys(PRIORITY) as Ticket['priority'][];
+const TICKET_STATUSES = Object.keys(TICKET_STATUS) as Ticket['status'][];
+const PriorityPill = ({ p }: { p: Ticket['priority'] }) => <Pill tone={PRIORITY[p][1]}>{PRIORITY[p][0]}</Pill>;
+const TicketPill = ({ s }: { s: Ticket['status'] }) => <Pill tone={TICKET_STATUS[s][1]}>{TICKET_STATUS[s][0]}</Pill>;
+/** "2 hr", "1 d": the mockup's Age column. */
+const age = (iso: string) => {
+  const r = rel(iso).replace(/ ago$/, '');
+  return r === 'just now' ? 'Just now' : r;
+};
+const sinceMin = (iso: string) => Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 6e4));
+const useStaff = () => useLoad((s) => get<Staff[]>('/hq/staff', s), []);
+
+/** Makana staff: support tickets from businesses, and who is in an account in support mode right now. */
+export function HqSupport() {
+  const { me } = useMe();
+  const [qp, setQp] = useQuery();
+  const list = useLoad((s) => get<Ticket[]>('/hq/tickets', s), []);
+  const sessions = useLoad((s) => get<SupportSession[]>('/hq/support/sessions', s), []);
+  useTick(sessions.reload, 60_000);
+  if (!me.user.staff) return <p className="muted">Only Makana staff can open HQ.</p>;
+  const all = list.data ?? [];
+  const openId = qp.get('open');
+  const cur = openId ? all.find((t) => t.id === openId) : undefined;
+  const changed = (t: Ticket) => list.set((l) => l.map((x) => (x.id === t.id ? t : x)));
+  return (
+    <>
+      <Crumbs items={[[null, 'Support']]} />
+      <PageHead title="Support" sub="Tickets from customers, plus anyone on the team currently viewing an account in support mode.">
+        <Btn icon="plus" kind="primary" onClick={() => setQp({ new: '1' })}>
+          New ticket
+        </Btn>
+      </PageHead>
+      <div className="grid g-main">
+        <section className="card">
+          {list.error && (
+            <div className="card-b">
+              <ErrorBox error={list.error} retry={list.reload} />
+            </div>
+          )}
+          {!list.data && !list.error ? (
+            <Loading />
+          ) : (
+            <Table<Ticket>
+              id="hq-tickets"
+              rows={all}
+              onRow={(t) => setQp({ open: t.id })}
+              empty={
+                <Empty icon="buoy" title="No tickets yet">
+                  Messages businesses send from Help &amp; support in their dashboard, and tickets you open here, show up here.
+                </Empty>
+              }
+              cols={[
+                { l: 'Ticket', f: (t) => <Two a={t.subject} b={`${t.id} · ${t.accountName || 'No account'}`} />, s: (t) => t.number, d: true },
+                { l: 'Priority', f: (t) => <PriorityPill p={t.priority} />, s: (t) => PRIORITIES.indexOf(t.priority), d: true },
+                { l: 'Status', f: (t) => <TicketPill s={t.status} />, s: (t) => TICKET_STATUSES.indexOf(t.status) },
+                { l: 'Assignee', f: (t) => t.assignee || 'Unassigned', s: (t) => t.assignee || '~' },
+                { l: 'Age', r: true, ns: true, f: (t) => age(t.createdAt) }
+              ]}
+            />
+          )}
+        </section>
+        <div className="stack">
+          <Card title="Active support sessions">
+            {sessions.error ? (
+              <ErrorBox error={sessions.error} retry={sessions.reload} />
+            ) : !sessions.data ? (
+              <Loading />
+            ) : sessions.data.length ? (
+              <div className="stack sm">
+                {sessions.data.map((s) => (
+                  <div className="list-row" style={{ padding: 0, border: 0 }} key={s.uid}>
+                    <Avatar name={s.who} cls="sm" />
+                    <span className="grow">
+                      <b>{s.who}</b>
+                      <span className="sub" style={{ display: 'block' }}>
+                        Viewing {s.accountName} · {sinceMin(s.startedAt)} min
+                      </span>
+                    </span>
+                    <Pill tone="mute">Admin access</Pill>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="muted">Nobody is viewing an account in support mode right now.</p>
+            )}
+          </Card>
+          <Callout tone="info" icon="shield">
+            <b>Support mode has Admin access today.</b> Read-only by default, with a reason asked before any change, is <span className="tag">Planned</span> (#40). Every session is in the business’s audit log and in HQ’s, and ends after 30 minutes without activity.
+          </Callout>
+        </div>
+      </div>
+      {cur && <TicketDrawer key={cur.id} t={cur} onClose={() => setQp({ open: null })} onChange={changed} />}
+      {openId && list.data && !cur && <NotFoundTicket id={openId} onClose={() => setQp({ open: null })} />}
+      {qp.get('new') === '1' && (
+        <NewTicketModal
+          onClose={() => setQp({ new: null })}
+          onDone={(t) => {
+            list.reload();
+            setQp({ new: null, open: t.id });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function NotFoundTicket({ id, onClose }: { id: string; onClose: () => void }) {
+  return (
+    <Modal title="Ticket not found" onClose={onClose} foot={<Btn onClick={onClose}>Close</Btn>}>
+      <p>There’s no ticket {id}. It may have been opened in another environment.</p>
+    </Modal>
+  );
+}
+
+function TicketDrawer({ t, onClose, onChange }: { t: Ticket; onClose: () => void; onChange: (t: Ticket) => void }) {
+  const { go } = useRoute();
+  const run = useAction();
+  const toast = useToast();
+  const staff = useStaff();
+  const [reply, setReply] = useState('');
+  const [busy, setBusy] = useState('');
+  const note = /^\/note\b/i.test(reply.trim());
+  const patch = async (b: Partial<Pick<Ticket, 'status' | 'assignee'>>) => {
+    setBusy('patch');
+    const next = await run(() => api<Ticket>('PATCH', `/hq/tickets/${t.id}`, b), 'Ticket updated');
+    setBusy('');
+    if (next) onChange(next);
+  };
+  const send = async () => {
+    setBusy('reply');
+    const next = await run(() => api<Ticket & { emailed: string }>('POST', `/hq/tickets/${t.id}/reply`, { text: reply.trim() }));
+    setBusy('');
+    if (!next) return;
+    toast(note ? 'Internal note added' : next.emailed ? `Reply emailed to ${next.emailed}` : 'Reply saved, but not emailed: this ticket has no email address');
+    setReply('');
+    const { emailed: _, ...rest } = next;
+    onChange(rest);
+  };
+  const names = [...new Set([...(staff.data ?? []).map((s) => s.name), ...(t.assignee ? [t.assignee] : [])])];
+  return (
+    <Drawer
+      title={`${t.id} · ${t.subject}`}
+      onClose={onClose}
+      wide
+      foot={
+        <>
+          <Btn
+            icon="eye"
+            disabled={!t.accountId}
+            busy={busy === 'support'}
+            onClick={async () => {
+              setBusy('support');
+              const ok = await run(() => api('POST', `/hq/accounts/${t.accountId}/support`), 'Support session started · logged');
+              setBusy('');
+              if (ok) go(`/a/${t.accountId}`);
+            }}
+          >
+            Open account in support mode
+          </Btn>
+          <span className="spacer" />
+          <Btn kind="primary" icon="send" busy={busy === 'reply'} disabled={!reply.trim() || (note && !reply.trim().replace(/^\/note\s*/i, ''))} onClick={send}>
+            {note ? 'Add note' : 'Send reply'}
+          </Btn>
+        </>
+      }
+    >
+      <div className="row tight">
+        <PriorityPill p={t.priority} />
+        <TicketPill s={t.status} />
+        {t.accountName && <span className="tag">{t.accountName}</span>}
+      </div>
+      <div className="fgrid">
+        <Field label="Assignee">
+          <Sel value={t.assignee} disabled={busy === 'patch'} options={[['', 'Unassigned'], ...names.map((n): [string, string] => [n, n])]} onChange={(v) => patch({ assignee: v })} />
+        </Field>
+        <Field label="Status">
+          <Sel value={t.status} disabled={busy === 'patch'} options={TICKET_STATUSES.map((s): [Ticket['status'], string] => [s, TICKET_STATUS[s][0]])} onChange={(v) => patch({ status: v })} />
+        </Field>
+      </div>
+      <div className="stack sm">
+        {t.messages.length ? (
+          t.messages.map((m, i) => (
+            <div className="card pad" key={i} style={m.internal ? { background: 'var(--warn-soft, var(--panel-2))' } : undefined}>
+              <div className="row between">
+                <b>{m.internal ? 'Internal note' : m.by}</b>
+                <span className="notice">{m.internal ? `${m.by} · ${ago(m.at)} · only Makana staff see this` : ago(m.at)}</span>
+              </div>
+              <p style={{ marginTop: 6, whiteSpace: 'pre-wrap' }}>{m.text}</p>
+            </div>
+          ))
+        ) : (
+          <p className="muted">No messages yet.</p>
+        )}
+      </div>
+      <Field
+        label="Reply"
+        hint={
+          note ? (
+            'Only Makana staff see internal notes. Nothing is emailed.'
+          ) : t.email ? (
+            <>
+              Emailed to {t.email}. Answers by email don’t come back into this ticket yet <span className="tag">Planned</span>
+            </>
+          ) : (
+            'This ticket has no email address, so replies are saved but not sent.'
+          )
+        }
+      >
+        <textarea className="ta" style={{ minHeight: 90 }} placeholder="Reply to the customer, or start with /note for an internal note" value={reply} onChange={(e) => setReply(e.target.value)} />
+      </Field>
+    </Drawer>
+  );
+}
+
+function NewTicketModal({ onClose, onDone }: { onClose: () => void; onDone: (t: Ticket) => void }) {
+  const { me } = useMe();
+  const run = useAction();
+  const toast = useToast();
+  const accounts = useLoad((s) => get<Acct[]>('/hq/accounts', s), []);
+  const staff = useStaff();
+  const myName = me.user.name || me.user.email;
+  const [v, setV] = useState({ accountId: '', subject: '', priority: 'normal' as Ticket['priority'], assignee: myName, details: '', email: true });
+  const [busy, setBusy] = useState(false);
+  const set = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }));
+  const list = [...(accounts.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const accountId = v.accountId || list[0]?.id || '';
+  const acct = list.find((a) => a.id === accountId);
+  const others = (staff.data ?? []).map((s) => s.name).filter((n) => n !== myName);
+  return (
+    <Modal
+      title="New support ticket"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn
+            kind="primary"
+            busy={busy}
+            disabled={!accountId || !v.subject.trim()}
+            onClick={async () => {
+              setBusy(true);
+              const t = await run(() => api<Ticket & { emailed: string }>('POST', '/hq/tickets', { ...v, accountId, subject: v.subject.trim() }));
+              setBusy(false);
+              if (!t) return;
+              toast(v.email && t.emailed ? `Ticket ${t.id} created · copy emailed to ${t.emailed}` : `Ticket ${t.id} created`);
+              onDone(t);
+            }}
+          >
+            Create ticket
+          </Btn>
+        </>
+      }
+    >
+      {accounts.error && <ErrorBox error={accounts.error} retry={accounts.reload} />}
+      <div className="fgrid">
+        <Field label="Account" cls="full">
+          <Sel value={accountId} disabled={!list.length} options={list.length ? list.map((a): [string, string] => [a.id, a.name]) : [['', accounts.data ? 'No accounts yet' : 'Loading…']]} onChange={(id) => set({ accountId: id })} />
+        </Field>
+        <Field label="Subject" cls="full">
+          <input className="in" placeholder="What’s going on?" value={v.subject} onChange={(e) => set({ subject: e.target.value })} maxLength={200} />
+        </Field>
+        <Field label="Priority">
+          <Sel value={v.priority} options={PRIORITIES.map((p): [Ticket['priority'], string] => [p, PRIORITY[p][0]])} onChange={(p) => set({ priority: p })} />
+        </Field>
+        <Field label="Assignee">
+          <Sel value={v.assignee} options={[[myName, 'Me'], ...others.map((n): [string, string] => [n, n]), ['', 'Unassigned']]} onChange={(a) => set({ assignee: a })} />
+        </Field>
+        <Field label="Details" cls="full">
+          <textarea className="ta" style={{ minHeight: 110 }} value={v.details} onChange={(e) => set({ details: e.target.value })} />
+        </Field>
+      </div>
+      <Check label={acct?.ownerEmail ? `Email the account owner a copy (${acct.ownerEmail})` : 'Email the account owner a copy'} on={v.email && !!acct?.ownerEmail} disabled={!acct?.ownerEmail} onChange={(e) => set({ email: e })} />
+    </Modal>
+  );
+}
+
 /** HQ pages that aren't built yet, each with its own issue. The API for them already exists. */
 const HQ_PLANNED: Record<string, [title: string, sub: string, icon: string, issue: number]> = {
-  '/hq/support': ['Support', 'Tickets from businesses on Makana.', 'buoy', 13],
   '/hq/plans': ['Plans & fees', 'Makana’s plans, booking fees and coupons.', 'wallet', 14],
   '/hq/audit': ['Audit log', 'What Makana staff did, and when.', 'history', 15]
 };

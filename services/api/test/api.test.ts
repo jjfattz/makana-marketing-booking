@@ -385,3 +385,77 @@ test('forms from published sites are stored and rate limited', async () => {
   assert.equal(last, 429);
 });
 
+
+test('support tickets: help requests, numbering, replies, internal notes and HQ tickets', async () => {
+  const before = p.mailer.sent.length;
+  const help = await call('POST', `/v1/accounts/${accountId}/help`, ownerToken, { subject: 'Payouts look late', message: 'Our payout is two days late.' });
+  assert.equal(help.status, 200, JSON.stringify(help.json));
+  // Tickets opened at the same moment still get their own numbers.
+  const many = await Promise.all([1, 2, 3, 4].map((i) => call('POST', `/v1/accounts/${accountId}/help`, ownerToken, { subject: `Question ${i}`, message: 'Hi' })));
+  assert.equal(new Set(many.map((r) => r.json.ticket)).size, 4);
+  assert.equal((await call('GET', '/v1/hq/tickets', ownerToken)).status, 403);
+  const list = (await call('GET', '/v1/hq/tickets', staffToken)).json as any[];
+  const t = list.find((x) => x.id === help.json.ticket);
+  assert.equal(t.email, 'leilani@kaiocean.example');
+  assert.equal(t.status, 'open');
+  assert.deepEqual([t.messages[0].by, t.messages[0].staff], ['Leilani Kahale (owner)', false]);
+  assert.ok(list[0].number > list.at(-1).number, 'newest first');
+
+  const note = await call('POST', `/v1/hq/tickets/${t.id}/reply`, staffToken, { text: '/note Checked Stripe: payout in transit.' });
+  assert.equal(note.json.messages.at(-1).internal, true);
+  assert.equal(note.json.messages.at(-1).text, 'Checked Stripe: payout in transit.');
+  assert.equal(note.json.status, 'open');
+  assert.equal(note.json.emailed, '');
+  assert.equal(p.mailer.sent.length, before, 'internal notes send nothing');
+  assert.equal((await call('POST', `/v1/hq/tickets/${t.id}/reply`, staffToken, { text: '/note' })).status, 400);
+
+  const reply = await call('POST', `/v1/hq/tickets/${t.id}/reply`, staffToken, { text: 'It arrives tomorrow.' });
+  assert.equal(reply.json.status, 'waiting');
+  assert.equal(reply.json.emailed, 'leilani@kaiocean.example');
+  assert.deepEqual(reply.json.messages.at(-1).staff, true);
+  const mail = p.mailer.sent.at(-1)!;
+  assert.equal(mail.to, 'leilani@kaiocean.example');
+  assert.match(mail.subject, new RegExp(`^Re: \\[${t.id}\\] Payouts look late$`));
+
+  const solved = await call('PATCH', `/v1/hq/tickets/${t.id}`, staffToken, { status: 'solved', assignee: 'Staff' });
+  assert.deepEqual([solved.json.status, solved.json.assignee], ['solved', 'Staff']);
+  assert.ok((await call('GET', '/v1/hq/staff', staffToken)).json.some((s: any) => s.email === 'staff@makana.example'));
+
+  const made = await call('POST', '/v1/hq/tickets', staffToken, { accountId, subject: 'Your domain needs a DNS change', priority: 'high', assignee: 'Staff', details: 'Add the CNAME record we sent.', email: true });
+  assert.equal(made.status, 201);
+  assert.equal(made.json.number, Math.max(...many.map((r) => Number(r.json.ticket.slice(2)))) + 1);
+  assert.equal(made.json.emailed, 'leilani@kaiocean.example');
+  assert.equal(made.json.messages[0].staff, true);
+  assert.equal(p.mailer.sent.at(-1)!.subject, `[${made.json.id}] Your domain needs a DNS change`);
+});
+
+test('support sessions: start, keep alive, end, and end when idle, all logged', async () => {
+  const hqLog = async () => ((await call('GET', '/v1/hq/audit', staffToken)).json as any[]).map((x) => x.what);
+  await call('POST', '/v1/hq/support/end', staffToken);
+  assert.deepEqual((await call('GET', '/v1/hq/support/sessions', staffToken)).json, []);
+  // Opening the account at all starts a session, not only HQ's button.
+  assert.equal((await call('GET', `/v1/accounts/${accountId}/tours`, staffToken)).status, 200);
+  const [s] = (await call('GET', '/v1/hq/support/sessions', staffToken)).json;
+  assert.equal(s.accountId, accountId);
+  assert.equal(s.accountName, 'Kai Ocean Adventures');
+  const audit = (await call('GET', `/v1/accounts/${accountId}/audit`, ownerToken)).json as any[];
+  assert.ok(audit.some((x) => x.what === 'Viewed account in support mode' && x.who.endsWith('(Makana support)')));
+  // HQ's button on the same account keeps the session.
+  assert.equal((await call('POST', `/v1/hq/accounts/${accountId}/support`, staffToken)).json.startedAt, s.startedAt);
+  // Members aren't in support mode.
+  await call('GET', `/v1/accounts/${accountId}/tours`, ownerToken);
+  assert.equal((await call('GET', '/v1/hq/support/sessions', staffToken)).json.length, 1);
+
+  assert.deepEqual((await call('POST', '/v1/hq/support/end', staffToken)).json, { ended: true });
+  assert.deepEqual((await call('GET', '/v1/hq/support/sessions', staffToken)).json, []);
+  assert.ok((await hqLog()).includes('Support mode · Kai Ocean Adventures · 1 min · ended'));
+
+  // A session with no request for 30 minutes is over.
+  await call('POST', `/v1/hq/accounts/${accountId}/support`, staffToken);
+  const path = `hqSupportSessions/${s.uid}`;
+  const cur = await p.db.get<any>(path);
+  await p.db.set(path, { ...cur, startedAt: new Date(Date.now() - 50 * 60_000).toISOString(), lastSeenAt: new Date(Date.now() - 31 * 60_000).toISOString() });
+  assert.deepEqual((await call('GET', '/v1/hq/support/sessions', staffToken)).json, []);
+  assert.ok((await hqLog()).includes('Support mode · Kai Ocean Adventures · 19 min · idle'));
+  assert.equal(await p.db.get(path), null);
+});

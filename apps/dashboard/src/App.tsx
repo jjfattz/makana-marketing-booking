@@ -20,7 +20,7 @@ import { Categories } from './pages/Categories.tsx';
 import { MediaLibrary } from './pages/Media.tsx';
 import { SitePage, Websites } from './pages/Websites.tsx';
 import { Settings } from './pages/Settings.tsx';
-import { HqAccounts, HqInfra, HqOverview, HqPlanned, HqRequests } from './pages/Hq.tsx';
+import { HqAccounts, HqInfra, HqOverview, HqPlanned, HqRequests, HqSupport } from './pages/Hq.tsx';
 import { Editor } from './editor/Editor.tsx';
 
 export { useMe } from './shared.tsx';
@@ -175,7 +175,7 @@ const NotFound = ({ to }: { to: string }) => (
 function HqArea() {
   const { path } = useRoute();
   const here = path.split('?')[0].replace(/\/$/, '');
-  return <Shell hq>{here === '/hq/requests' ? <HqRequests /> : here === '/hq/accounts' ? <HqAccounts /> : here === '/hq/infra' ? <HqInfra /> : here === '/hq' ? <HqOverview /> : <HqPlanned path={here || '/hq'} />}</Shell>;
+  return <Shell hq>{here === '/hq/requests' ? <HqRequests /> : here === '/hq/accounts' ? <HqAccounts /> : here === '/hq/infra' ? <HqInfra /> : here === '/hq/support' ? <HqSupport /> : here === '/hq' ? <HqOverview /> : <HqPlanned path={here || '/hq'} />}</Shell>;
 }
 
 /* ---------- shell ---------- */
@@ -316,7 +316,12 @@ function Shell({ children, hq }: { children: ReactNode; hq?: boolean }) {
       ];
   const exitSupport = async () => {
     go('/hq/accounts');
-    toast('Support session ended and logged');
+    try {
+      await api('POST', '/hq/support/end');
+      toast('Support session ended and logged');
+    } catch (e) {
+      toast((e as Error).message, 'alert');
+    }
   };
   return (
     <>
