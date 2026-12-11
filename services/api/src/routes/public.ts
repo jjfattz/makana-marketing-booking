@@ -14,6 +14,7 @@ import { assetToken } from './themes.ts';
 import { checkRequest } from './hq.ts';
 import { payRoutes } from './pay.ts';
 import { bookRoutes } from './book.ts';
+import { stripeRoutes } from './stripe.ts';
 
 type Tok = { a: string; s: string; t: string; k: string };
 
@@ -40,6 +41,7 @@ export function publicRoutes(p: Platform, store: ThemeStore) {
   const visitLimit = limiter(120, 60_000);
   r.route('/', payRoutes(p));
   r.route('/', bookRoutes(p));
+  r.route('/', stripeRoutes(p));
 
   /** Theme files for previews: /v1/theme-assets/<token>/assets/theme.css */
   r.get('/v1/theme-assets/:token/*', async (c) => {

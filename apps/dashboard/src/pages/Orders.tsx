@@ -203,7 +203,8 @@ export function OrderPage({ id }: { id: string }) {
         ] as MenuEntry[])
       : []),
     ...(full ? [{ label: 'Edit tags', icon: 'tag', onClick: () => setDlg({ k: 'tags' }) }] : []),
-    ...(o.paymentId.startsWith('pi_') ? [{ label: 'View payment in Stripe', icon: 'out', onClick: () => window.open(`https://dashboard.stripe.com/payments/${o.paymentId}`, '_blank', 'noopener') }] : []),
+    // Businesses have Stripe Express accounts, so this opens their Express dashboard rather than Stripe's full one.
+    ...(o.paymentId.startsWith('pi_') && can('payments', 'full') ? [{ label: 'Open Stripe dashboard', icon: 'out', onClick: () => api<{ url: string }>('POST', a('/payments/dashboard')).then((r) => void window.open(r.url, '_blank', 'noopener'), (e: Error) => toast(e.message, 'alert')) }] : []),
     { label: 'Copy link to this order', icon: 'link', onClick: () => copyText(`${location.origin}${base}/orders/${o.id}`, toast, 'Link copied') },
     ...(full
       ? ([

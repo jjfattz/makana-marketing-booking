@@ -34,6 +34,7 @@ import {
   cancelBookings,
   cancelPreview,
   chargeCard,
+  scopeOf,
   checkIn,
   departures,
   findOrCreateCustomer,
@@ -295,9 +296,9 @@ export function sellRoutes(p: Platform) {
       pay: b.pay,
       method: b.pay === 'cash' ? (b.cash?.kind ?? 'Cash') : undefined,
       // The card is charged inside placeOrder, after the promo code and gift cards check out.
-      charge: async (amount, description) => {
-        const ch = await chargeCard(p, a, amount, description, b.card, b.paymentMethod);
-        return { id: ch.id, method: `Card (MOTO) · ${ch.brand} ${ch.last4}` };
+      charge: async (amount, description, scope) => {
+        const ch = await chargeCard(p, a, { amount, description, card: b.card, paymentMethod: b.paymentMethod, moto: true, scope });
+        return { id: ch.id, method: `Card (MOTO) · ${ch.brand} ${ch.last4}`, record: ch.record };
       },
       promo: b.promo,
       giftCards: b.giftCards,
@@ -385,8 +386,8 @@ export function sellRoutes(p: Platform) {
     const due = o.totals.total - o.paid;
     if (due <= 0) throw badRequest('Nothing is due on this order');
     if (b.how === 'card') {
-      const ch = await chargeCard(p, a, due, `Order #${o.id}`, b.card, b.paymentMethod);
-      return c.json(await markPaid(p, a, o.id, { method: `Card (MOTO) · ${ch.brand} ${ch.last4}`, amount: due, paymentId: ch.id, by: who(c).name }));
+      const ch = await chargeCard(p, a, { amount: due, description: `Order #${o.id}`, card: b.card, paymentMethod: b.paymentMethod, moto: true, scope: scopeOf(o) });
+      return c.json(await markPaid(p, a, o.id, { method: `Card (MOTO) · ${ch.brand} ${ch.last4}`, amount: due, paymentId: ch.id, record: ch.record, by: who(c).name }));
     }
     return c.json(await markPaid(p, a, o.id, { method: b.cashKind, amount: due, by: who(c).name }));
   });

@@ -157,12 +157,10 @@ export function Welcome() {
   const connect = async () => {
     setBusy(true);
     try {
-      await api('POST', a('/payments/connect'));
-      st.reload();
-      toast('Stripe connected · payouts on');
+      // Stripe's onboarding, which sends the owner back to Settings → Payments & payouts.
+      window.location.assign((await api<{ url: string }>('POST', a('/payments/connect'))).url);
     } catch (e) {
       toast((e as Error).message, 'alert');
-    } finally {
       setBusy(false);
     }
   };
@@ -171,11 +169,11 @@ export function Welcome() {
     [
       'card',
       'Connect Stripe to get paid',
-      'Takes about 5 minutes. Guests pay you directly; payouts go to your bank.',
+      s.payments.status === 'restricted' ? 'Stripe paused payments or payouts until it gets more information.' : 'Takes about 5 minutes. Guests pay you directly; payouts go to your bank.',
       s.payments.status === 'enabled',
       role === 'owner' ? (
         <Btn kind="primary" busy={busy} onClick={connect}>
-          Connect with Stripe
+          {s.payments.status === 'restricted' ? 'Update in Stripe' : 'Connect with Stripe'}
         </Btn>
       ) : (
         <span className="muted">Only the owner can connect payments.</span>

@@ -52,6 +52,7 @@
     if (!res.ok) {
       const err = new Error((json.error && json.error.message) || 'Something went wrong. Try again in a moment.');
       err.status = res.status;
+      err.details = json.error && json.error.details;
       throw err;
     }
     return json;
@@ -719,7 +720,8 @@
       if (cardEl) return;
       const go = () => {
         try {
-          stripe = window.Stripe(info.payments.publishableKey, info.payments.stripeAccount ? { stripeAccount: info.payments.stripeAccount } : undefined);
+          // Cards are collected on Makana's platform account; the charge pays the business through Stripe Connect.
+          stripe = window.Stripe(info.payments.publishableKey);
           cardEl = stripe.elements().create('card', { hidePostalCode: false, style: { base: { fontSize: '16px' } } });
           cardEl.mount(cardSlot);
         } catch (e) {
@@ -861,7 +863,19 @@
             body.card = { number: v('number'), exp: v('exp'), cvc: v('cvc'), zip: v('zip') };
           }
         }
-        const r = await call('POST', `/v1/book/${encodeURIComponent(cfg.account)}/checkout`, body);
+        const url = `/v1/book/${encodeURIComponent(cfg.account)}/checkout`;
+        let r;
+        try {
+          r = await call('POST', url, body);
+        } catch (e) {
+          // The guest's bank wants 3D Secure: Stripe shows the challenge, then the same checkout confirms the payment.
+          if (!(e.status === 402 && e.details && e.details.action === 'authenticate' && stripe)) throw e;
+          const auth = await stripe.handleCardAction(e.details.clientSecret);
+          if (auth.error) throw new Error(auth.error.message);
+          delete body.paymentMethod;
+          body.paymentIntent = auth.paymentIntent.id;
+          r = await call('POST', url, body);
+        }
         S.done = r;
         S.busy = false;
         clearInterval(timer);

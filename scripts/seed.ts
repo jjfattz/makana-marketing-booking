@@ -34,7 +34,7 @@ import {
 } from '@makana/core';
 import { MemoryStore, platformFromEnv } from '@makana/platform';
 import { PLACEHOLDERS, placeholderFile } from '@makana/themes';
-import { createApi, createAccount, userForEmail, P, booking } from '@makana/api';
+import { createApi, createAccount, connectedRef, userForEmail, P, booking } from '@makana/api';
 
 const dir = process.env.DATA_DIR ?? '.data';
 if (process.argv.includes('--reset')) rmSync(dir, { recursive: true, force: true });
@@ -195,6 +195,7 @@ const s2: AccountSettings = {
   policies: { ...settings.policies, waivers: settings.policies.waivers.map((w) => ({ ...w, signed: w.id === 'ocean' ? 18420 : 2210 })) }
 };
 await p.db.set(P.settings(a), s2);
+await p.db.set(connectedRef('acct_test_kaiocean'), { accountId: a });
 
 // The owner's notification rules, as in the mockup: [dashboard, email, text, Slack].
 await p.db.update(P.member(a, ownerUser.id), {
@@ -288,7 +289,7 @@ for (const [kind, name, detail, contact, commission, terms, status, tours, selli
   partnerId[name] = id;
   const tourIds = kind === 'reseller' ? ownTours.slice(0, tours).map((x) => tourId[x]!) : [];
   const slug = name.toLowerCase().replace(/[^a-z]+/g, '');
-  await p.db.set(P.partner(a, id), { id, kind, name, detail, contact, email: `${contact.split(' ')[0]!.toLowerCase()}@${slug}.example`, commission, terms, status, tours, tourIds, selling, createdAt: kind === 'supplier' && status === 'active' ? '2026-02-12T20:00:00.000Z' : ago(60 * 24 * 180), updatedAt: ago(60 * 24 * 20) } satisfies Partner);
+  await p.db.set(P.partner(a, id), { id, kind, name, detail, contact, email: `${contact.split(' ')[0]!.toLowerCase()}@${slug}.example`, commission, terms, status, tours, tourIds, selling, accountId: '', createdAt: kind === 'supplier' && status === 'active' ? '2026-02-12T20:00:00.000Z' : ago(60 * 24 * 180), updatedAt: ago(60 * 24 * 20) } satisfies Partner);
 }
 
 /* ---------- customers ---------- */
@@ -761,7 +762,11 @@ for (const [name, handle, kind, plan, ownerName, email, stripe, since, siteHandl
   otherIds[name] = acct.id;
   await p.db.update(P.account(acct.id), { createdAt: `${since}T19:00:00.000Z` });
   const st = await booking.settingsOf(p, acct.id);
-  await p.db.set(P.settings(acct.id), { ...st, payments: { ...st.payments, status: stripe, accountId: `acct_test_${handle.replace(/-/g, '')}`, bankLast4: '1234' } });
+  const stripeId = `acct_test_${handle.replace(/-/g, '')}`;
+  await p.db.set(P.settings(acct.id), { ...st, payments: { ...st.payments, status: stripe, accountId: stripeId, bankLast4: '1234', ...(stripe === 'restricted' ? { due: ['individual.verification.document'], disabledReason: 'requirements.past_due' } : {}) } });
+  await p.db.set(connectedRef(stripeId), { accountId: acct.id });
+  // Suppliers that are on Makana: Kai Ocean's resold tours pay them their net through Stripe.
+  if (partnerId[name]) await p.db.update(P.partner(a, partnerId[name]!), { accountId: acct.id });
   for (const m of await p.db.list<Member>(P.members(acct.id))) await p.db.update(P.member(acct.id, m.uid), { status: 'active' });
   if (siteHandle) {
     const ownerTok = (await p.issuer.issue({ uid: (await userForEmail(p, email)).id, email, staff: false })).token;

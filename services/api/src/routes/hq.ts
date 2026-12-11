@@ -28,6 +28,7 @@ import { provisionAccount } from '../provision.ts';
 import { createSite } from '../sites.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { plansOf } from './settings.ts';
+import { ensureConnected, onboardingUrls } from '../connect.ts';
 import { metrics } from '../metrics.ts';
 
 const NewAccount = z.object({
@@ -79,10 +80,13 @@ export async function createAccount(p: Platform, store: ThemeStore | null, b: z.
   await provisionAccount(p, id, x.name, x.ownerEmail);
   const owner = await addMember(p, id, x.ownerEmail, x.ownerName, 'owner');
   const who = owner.name || owner.email;
-  const steps: ProvisionStep[] = [
-    { key: 'workspace', title: 'Create workspace', detail: `Account record, default roles, owner seat for ${who}`, state: 'done' },
-    { key: 'payments', title: 'Create Stripe connected account', detail: 'For now the owner connects Stripe from Settings → Payments', state: 'planned' }
-  ];
+  const steps: ProvisionStep[] = [{ key: 'workspace', title: 'Create workspace', detail: `Account record, default roles, owner seat for ${who}`, state: 'done' }];
+  try {
+    const stripe = await ensureConnected(p, account);
+    steps.push({ key: 'payments', title: 'Create Stripe connected account', detail: `Express account ${stripe}. The owner finishes Stripe’s verification from the welcome checklist.`, state: 'done' });
+  } catch (e) {
+    steps.push({ key: 'payments', title: 'Create Stripe connected account', detail: `${(e as Error).message}. The owner can still connect Stripe from Settings → Payments & payouts.`, state: 'failed' });
+  }
   if (store && (x.siteHandle || x.site)) {
     try {
       const site = await createSite(p, store, account, { name: x.name, handle: x.siteHandle || undefined }, by);
@@ -304,6 +308,27 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     await p.mailer.send({ to: owner.email, subject: `Sign in to ${a.name} on Makana`, text: `Sign in with this email address at ${p.config.dashboardUrl}. We'll email you a code; there's no password.`, category: 'team-invite' });
     await hqAudit(p, me(c), `Resent owner invite · ${a.name}`);
     return c.json({ ok: true });
+  });
+  /**
+   * Emails the owner a link to finish Stripe onboarding, creating the Express account first if needed. The link opens
+   * Settings → Payments & payouts after sign-in, which makes a fresh Stripe link each time: Stripe's own links
+   * expire within minutes and would let anyone holding one change the payout bank, so they're never emailed.
+   */
+  r.post('/hq/accounts/:id/stripe-link', async (c) => {
+    const a = await p.db.get<Account>(P.account(c.req.param('id')));
+    if (!a) throw notFound('Account not found');
+    const owner = (await p.db.list<Member>(P.members(a.id))).find((m) => m.role === 'owner');
+    if (!owner) throw badRequest('This account has no owner');
+    const stripe = await ensureConnected(p, a);
+    const url = onboardingUrls(p, a.id).refreshUrl;
+    await p.mailer.send({
+      to: owner.email,
+      subject: `Finish setting up payments for ${a.name}`,
+      text: `Aloha${owner.name ? ` ${owner.name.split(' ')[0]}` : ''},\n\nStripe needs a few details before ${a.name} can take card payments and receive payouts. Sign in and continue to Stripe here:\n\n${url}\n\nIt takes about 5 minutes.\n\nMahalo,\nMakana`,
+      category: 'stripe-onboarding'
+    });
+    await hqAudit(p, me(c), `Sent Stripe onboarding link · ${a.name}`);
+    return c.json({ url, to: owner.email, stripeAccount: stripe });
   });
   /** Logs a support session; the dashboard calls this when staff open an account they're not on. */
   r.post('/hq/accounts/:id/support', async (c) => {

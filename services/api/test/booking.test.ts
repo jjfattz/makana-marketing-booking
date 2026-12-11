@@ -272,10 +272,14 @@ test('roles: a guide checks guests in but can’t see orders, sell or refund', a
 });
 
 test('settings: connection state comes from Stripe, not the dashboard; API keys are shown once', async () => {
-  await call('PATCH', `${A}/settings`, owner, { payments: { status: 'enabled', accountId: 'acct_fake' } });
-  assert.equal((await call('GET', `${A}/settings`, owner)).json.settings.payments.status, 'not-connected');
+  const made = (await call('GET', `${A}/settings`, owner)).json.settings.payments;
+  await call('PATCH', `${A}/settings`, owner, { payments: { status: 'enabled', accountId: 'acct_fake', due: [] } });
+  const after = (await call('GET', `${A}/settings`, owner)).json.settings.payments;
+  assert.equal(after.status, 'pending', 'provisioning made an Express account; onboarding isn’t finished');
+  assert.equal(after.accountId, made.accountId);
   const conn = await call('POST', `${A}/payments/connect`, owner);
-  assert.equal(conn.json.status, 'enabled');
+  assert.match(conn.json.url, /\/settings\/payments\?stripe=return$/);
+  assert.equal((await call('POST', `${A}/payments/sync`, owner)).json.status, 'enabled');
   const key = await call('POST', `${A}/api-keys`, owner, { name: 'Zapier', scope: 'read' });
   assert.equal(key.status, 201);
   assert.match(key.json.secret, /^sk_test_/);
@@ -327,8 +331,8 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   assert.equal(ok.json.request.accountId, ok.json.account.id);
   assert.deepEqual(
     ok.json.steps.map((s: any) => `${s.key}:${s.state}`),
-    ['workspace:done', 'payments:planned', 'website:done', 'content:done', 'invite:done'],
-    'the dialog shows what provisioning actually did; Stripe Connect is planned'
+    ['workspace:done', 'payments:done', 'website:done', 'content:done', 'invite:done'],
+    'the dialog shows what provisioning actually did, including the Stripe Express account'
   );
   assert.match(ok.json.steps[2].detail, /hanalei-bay-paddle\./);
   const kanoa = await token('kanoa@hanalei.example');

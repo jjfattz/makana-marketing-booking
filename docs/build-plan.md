@@ -21,9 +21,9 @@ real data. Where a mockup feature isn't real yet, the product says so ("planned"
 TypeScript throughout. Services run their `.ts` files directly on Node 24 (type stripping, so only erasable syntax;
 relative imports end in `.ts`). Locally everything runs in one process with an in-memory database saved to `.data/`.
 
-## Status (2026-12-10)
+## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (67 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (75 tests).
 
 | Area | State |
 |---|---|
@@ -31,9 +31,10 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). Needs a fresh side-by-side check against the mockup |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
-| Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists, 3D Secure card challenges (with #6), allowed sites and partner credit for embeds (#19) |
+| Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. 3D Secure challenges are handled (the overlay and the payment page). Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists, allowed sites and partner credit for embeds (#19) |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
-| Partners & resale (resellers, suppliers, commissions, payouts) | Built for partners inside one account. The cross-account network directory is planned |
+| Stripe Connect (`services/api/src/connect.ts`, `routes/stripe.ts`) | Built (#6). Express accounts made by HQ provisioning or "Connect with Stripe", onboarding through account links (Settings → Payments & payouts and the welcome checklist), status synced on return and from `account.updated`. Destination charges with Makana's fee; resale with a supplier on Makana is a platform charge plus transfers (supplier net, seller the rest less the fee), reversed on refunds. Payout, refund-in-Stripe and dispute events. HQ "Send Stripe onboarding link" API (`POST /hq/accounts/:id/stripe-link`); the button waits on the Accounts drawer (#10). Never run against real Stripe: test keys first (see `infra/README.md`). "Recent payouts" in Settings is still an estimate from orders |
+| Partners & resale (resellers, suppliers, commissions, payouts) | Built for partners inside one account. A supplier partner linked to its Makana account (`partner.accountId`, set by Makana or the seed, never by the account) is paid by Stripe transfer. The cross-account network directory, which would set that link, is planned |
 | Promotions (promo codes, automatic discounts, gift cards) | Built and applied to orders: promo code and gift card fields in Point of sale, automatic discounts in every quote, uses and limits counted, gift cards redeemed as payment. Website checkout has promo code and gift card fields too. "Selected days" automatic discounts have no days to pick yet, so they never match |
 | Reports, Notifications | Built |
 | Settings: business, profile, team & roles, email & SMS, payments, taxes & fees, notification rules, policies & waivers, developers & API, plan, audit log | Built and compared with the mockup section by section |
@@ -59,11 +60,11 @@ editor (checked earlier).
 
 ### Beta blockers
 1. ~~Apply discounts to orders~~ Done (#3).
-2. ~~HQ Access requests page~~ Done (#4). Creating a Stripe connected account during approval waits on #6 and
-   shows as "Planned" in the provisioning dialog.
-3. ~~Guest booking on customer websites~~ Done (#5). 3D Secure challenges come with Stripe Connect (#6); the
-   Embeds tab's allowed sites and partner credit with #19.
-4. **Stripe Connect Express for real**: onboarding, platform fee, resale transfers, payout webhooks. #6
+2. ~~HQ Access requests page~~ Done (#4). Approval now creates the Stripe Express account too (#6).
+3. ~~Guest booking on customer websites~~ Done (#5). The Embeds tab's allowed sites and partner credit come with #19.
+4. ~~Stripe Connect Express for real~~ Done (#6). Before launch: run it once with Stripe test keys, confirm the
+   merchant-of-record choice for resale (`on_behalf_of` = the seller) with Stripe, and add the "Send Stripe onboarding
+   link" button to the HQ Accounts drawer (#10).
 5. **Custom domains**: DNS checks, certificates, the Domains & SSL tab, the "Domain or SSL problem" alert. #7
 6. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
 7. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
@@ -71,6 +72,7 @@ editor (checked earlier).
 
 ### Makana HQ (staff)
 8. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
+   The drawer's "Send Stripe onboarding link" calls `POST /hq/accounts/:id/stripe-link` (built).
 9. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
    these already exists in `services/api/src/routes/hq.ts`; today these routes show the Accounts page. The
    "Create account manually" drawer and provisioning dialog in `Hq.tsx` are shared by Accounts and Access requests.
@@ -169,4 +171,29 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   whole call; a website or email that fails leaves a working account. Approving a request checks the free address
   first, so a taken one creates nothing. Account handles taken from a business name get a number added. Opening a
   New request in HQ moves it to In review.
+- **Stripe Connect** (`services/api/src/connect.ts`). Every card payment is a PaymentIntent on Makana's platform
+  account; Stripe Elements on guest pages and point of sale use the platform key, never the connected account. A
+  direct sale is a destination charge (`transfer_data[destination]`, `on_behalf_of` the business) with Makana's fee as
+  `application_fee_amount`. An order with resold tours whose supplier partner is linked to a Makana account with
+  Stripe enabled is a platform charge (`transfer_group`, `on_behalf_of` the seller) followed by transfers with
+  `source_transaction`: the supplier gets the line total less the seller's commission (`resale.earn`), in step with
+  what's been paid, and the seller the rest less the fee. Each order keeps its charges and transfers
+  (`order.charges`); `stripePayments/{pi}` and `stripeAccounts/{acct}` map Stripe's ids back. A transfer that fails is
+  noted on the order and retried by the job runner (`stripePendingTransfers`).
+  - **Makana's fee**: the plan's `feePct` of each charge, plus `feeFixed` on an order's first charge, at least 50¢ a
+    booking when HQ's "Minimum fee" rule is on, never more than the charge; none on resale when "Charge platform fee
+    on reseller sales" is off. Refunds take newest charges first; destination refunds use `reverse_transfer` and give
+    the fee back only on a full refund with "Refund platform fee" on. Resale refunds reverse the supplier's transfer
+    in proportion and the seller's for the rest, so Makana keeps its fee unless the refund is full and the rule is on.
+  - **Onboarding**: Stripe's account links expire within minutes and would let anyone holding one change the payout
+    bank, so they're made per visit and never emailed. Return and refresh both land on Settings → Payments &
+    payouts (`?stripe=return` syncs the status, `?stripe=refresh` makes a new link); HQ's email links there too.
+  - **3D Secure**: PaymentIntents use manual confirmation. When the bank asks for a challenge the API answers 402 with
+    `details.action = 'authenticate'` and a client secret; the page runs `stripe.handleCardAction` and sends the same
+    request with `paymentIntent`, which the API checks (amount, account) and confirms. Point of sale is MOTO, so exempt.
+  - **Events** (`POST /v1/stripe/webhook`): signatures checked against `STRIPE_WEBHOOK_SECRET` (comma-separated, one per
+    endpoint), each event id handled once. Refunds made in Stripe's dashboard are recorded from `charge.refunded` by
+    comparing `amount_refunded` with what the order already has.
+  - Locally `FakePayments` does all of this in memory: account links return straight to Settings with onboarding
+    finished, `pm_card_authenticationRequired` asks for 3D Secure, and the seed's accounts keep their seeded status.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

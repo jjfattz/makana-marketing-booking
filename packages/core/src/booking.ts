@@ -275,6 +275,30 @@ export const Order = z.object({
     .default(null),
   approval: z.object({ ask: z.string(), reason: z.string(), status: z.enum(['waiting', 'approved', 'declined']) }).nullable().default(null),
   paymentId: z.string().default(''),
+  /**
+   * Card payments through Stripe, oldest first. `destination`: a charge paid to the business's connected account less
+   * Makana's fee. `split` (resale): the charge stays on Makana's account and transfers pay the supplier their net and
+   * the seller the rest, less the fee. A transfer with no id hasn't gone through yet; the job runner retries it.
+   */
+  charges: z
+    .array(
+      z.object({
+        id: z.string(),
+        charge: z.string().default(''),
+        kind: z.enum(['destination', 'split']),
+        amount: z.number().int(),
+        fee: z.number().int().default(0),
+        refunded: z.number().int().default(0),
+        /** The connected account paid (destination charges). */
+        account: z.string().default(''),
+        transfers: z
+          .array(z.object({ id: z.string().default(''), to: z.string(), name: z.string(), role: z.enum(['supplier', 'seller']), amount: z.number().int(), reversed: z.number().int().default(0), error: z.string().default('') }))
+          .default([]),
+        disputed: z.boolean().default(false),
+        at: isoDate
+      })
+    )
+    .default([]),
   commission: z.number().int().default(0),
   tags: z.array(text(40)).max(30).default([]),
   notes: z.array(z.object({ by: z.string(), text: z.string(), at: isoDate })).default([]),
@@ -409,6 +433,11 @@ export const Partner = z.object({
   status: z.enum(['active', 'pending', 'requested', 'paused']).default('active'),
   /** Tours shared with this reseller, or tours this supplier offers. */
   tours: z.number().int().default(0),
+  /**
+   * The partner's own Makana account, when they're on Makana. A supplier with one is paid its net through Stripe
+   * when a guest pays for a resold tour. Set by Makana (the network directory), never by the account itself.
+   */
+  accountId: z.string().default(''),
   tourIds: z.array(z.string()).default([]),
   selling: z.number().int().default(0),
   createdAt: isoDate,
@@ -564,6 +593,9 @@ export const AccountSettings = z.object({
       status: z.enum(['not-connected', 'pending', 'enabled', 'restricted']).default('not-connected'),
       accountId: z.string().default(''),
       connectedAt: z.string().default(''),
+      /** What Stripe still needs (its requirement keys), and why something is paused. From Stripe, never the dashboard. */
+      due: z.array(z.string()).default([]),
+      disabledReason: z.string().default(''),
       payoutSchedule: z.enum(['daily', 'weekly', 'monthly']).default('daily'),
       bankLast4: z.string().default(''),
       methods: z.object({ card: z.boolean().default(true), wallets: z.boolean().default(true), link: z.boolean().default(true), installments: z.boolean().default(false), giftcards: z.boolean().default(true) }).prefault({})

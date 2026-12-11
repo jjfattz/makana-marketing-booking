@@ -137,7 +137,7 @@ resource "google_storage_bucket_iam_member" "dashboard_public_read" {
 # ---------- secrets (values are added by hand, never in Terraform) ----------
 
 resource "google_secret_manager_secret" "secrets" {
-  for_each  = toset(["sendgrid-api-key", "auth-code-secret", "preview-secret"])
+  for_each  = toset(["sendgrid-api-key", "auth-code-secret", "preview-secret", "stripe-secret-key", "stripe-webhook-secret"])
   secret_id = each.value
   replication {
     auto {}
@@ -189,6 +189,8 @@ resource "google_secret_manager_secret_iam_member" "access" {
   for_each = {
     "api/sendgrid-api-key"  = ["api", "sendgrid-api-key"]
     "api/preview-secret"    = ["api", "preview-secret"]
+    "api/stripe-secret-key"     = ["api", "stripe-secret-key"]
+    "api/stripe-webhook-secret" = ["api", "stripe-webhook-secret"]
     "auth/sendgrid-api-key" = ["auth", "sendgrid-api-key"]
     "auth/auth-code-secret" = ["auth", "auth-code-secret"]
   }
