@@ -48,6 +48,7 @@ import {
 } from '@makana/core';
 import type { Platform } from '@makana/platform';
 import { P, HttpError, badRequest, conflict, forbidden, notFound, signToken } from './lib.ts';
+import { emit } from './webhooks.ts';
 
 /* ---------- settings and lookups ---------- */
 
@@ -200,6 +201,7 @@ export async function findOrCreateCustomer(p: Platform, a: string, c: { name: st
   }
   const cust: Customer = { id: newId(12), name: c.name.trim(), email, phone, tags: c.tags ?? [], source: c.source ?? '', marketing: c.marketing ?? false, note: '', orders: 0, ltv: 0, lastBooking: '', createdAt: at, updatedAt: at };
   await p.db.set(P.customer(a, cust.id), cust);
+  await emit(p, a, 'customer.created', { customer: cust });
   return cust;
 }
 
@@ -470,6 +472,9 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
   await p.db.set(P.order(a, id), order);
   for (const b of bookings) await p.db.set(P.booking(a, b.id), b);
   if (!r.quiet) {
+    if (!existing) await emit(p, a, 'order.created', { order, bookings });
+    for (const booking of bookings) await emit(p, a, 'booking.created', { booking });
+    if (paid > 0) await emit(p, a, 'order.paid', { order, amount: paid });
     await refreshCustomer(p, a, r.customer.id);
     const first = q.priced[0];
     await notify(p, a, {
@@ -613,6 +618,7 @@ export async function markPaid(p: Platform, a: string, id: string, pay: { method
   const at = nowIso();
   const amount = pay.amount ?? o.totals.total - o.paid;
   for (const b of pending) await p.db.update(P.booking(a, b.id), { status: 'confirmed', holdUntil: null, updatedAt: at });
+  const confirmed = pending.map((b) => ({ ...b, status: 'confirmed' as const, holdUntil: null, updatedAt: at }));
   const next: Order = {
     ...o,
     status: o.paid + amount >= o.totals.total ? 'paid' : 'deposit',
@@ -624,6 +630,8 @@ export async function markPaid(p: Platform, a: string, id: string, pay: { method
     updatedAt: at
   };
   await p.db.set(P.order(a, id), next);
+  await emit(p, a, 'order.paid', { order: next, amount });
+  for (const booking of confirmed) await emit(p, a, 'booking.updated', { booking, change: 'confirmed' });
   await refreshCustomer(p, a, o.customerId);
   await notify(p, a, { ic: 'dollar', tone: 'ok', kind: 'Payments', title: `${o.customer.name} paid ${money(amount, true)}`, body: `Order #${o.id} · ${pay.method}`, href: `/orders/${o.id}` });
   await sendTemplate(p, a, 'confirm', next).catch(() => undefined);
@@ -676,7 +684,8 @@ export async function refundOrder(p: Platform, a: string, id: string, r: { amoun
   if (r.amount > max) throw badRequest(`You can refund up to ${money(max, true)}`);
   const res = await giveRefund(p, a, o, r.amount, 'card', r.by);
   const at = nowIso();
-  if (r.release) for (const b of bookings) if (r.bookingIds.includes(b.id) && b.status !== 'cancelled') await p.db.update(P.booking(a, b.id), { status: 'cancelled', holdUntil: null, updatedAt: at });
+  const released = r.release ? bookings.filter((b) => r.bookingIds.includes(b.id) && b.status !== 'cancelled').map((b) => ({ ...b, status: 'cancelled' as const, holdUntil: null, updatedAt: at })) : [];
+  for (const b of released) await p.db.update(P.booking(a, b.id), { status: 'cancelled', holdUntil: null, updatedAt: at });
   const refunded = o.refunded + r.amount;
   const remaining = bookings.filter((b) => b.status !== 'cancelled' && !(r.release && r.bookingIds.includes(b.id)));
   const next: Order = {
@@ -688,6 +697,8 @@ export async function refundOrder(p: Platform, a: string, id: string, r: { amoun
     updatedAt: at
   };
   await p.db.set(P.order(a, id), next);
+  await emit(p, a, 'order.refunded', { order: next, amount: r.amount });
+  for (const booking of released) await emit(p, a, 'booking.updated', { booking, change: 'cancelled' });
   await refreshCustomer(p, a, o.customerId);
   await notify(p, a, { ic: 'xc', tone: 'danger', kind: 'Payments', title: `Refund issued · #${o.id}`, body: `${r.reason}, ${money(r.amount, true)} to ${o.customer.name}.`, href: `/orders/${o.id}`, events: ['cancel'] });
   if (r.notify) await sendTemplate(p, a, 'refund', next, { 'refund.amount': money(r.amount, true) }).catch(() => undefined);
@@ -763,6 +774,10 @@ export async function cancelBookings(p: Platform, a: string, orderId: string, id
     updatedAt: at
   };
   await p.db.set(P.order(a, orderId), next);
+  const cancelled = target.map((b) => ({ ...b, status: 'cancelled' as const, holdUntil: null, updatedAt: at }));
+  await emit(p, a, 'order.cancelled', { order: next, bookings: cancelled, amount });
+  if (amount > 0 && r.refund !== 'credit') await emit(p, a, 'order.refunded', { order: next, amount });
+  for (const booking of cancelled) await emit(p, a, 'booking.updated', { booking, change: 'cancelled' });
   await refreshCustomer(p, a, o.customerId);
   if (r.notify) await sendTemplate(p, a, r.weather ? 'weather' : 'cancel', next).catch(() => undefined);
   return { order: next, amount, giftcard: res.giftcard };
@@ -787,8 +802,10 @@ export async function reschedule(p: Platform, a: string, bookingId: string, r: {
   const totals = totalsOf(lines.map((l) => ({ sub: l.sub, add: l.add, fee: l.fee, adjust: l.adjust, guests: l.guests, taxRate: l.taxRate })), o.taxRate);
   const diff = totals.total - o.totals.total;
   let next: Order = { ...o, lines, totals, timeline: [...o.timeline, { ic: 'calendar', text: `#${b.id} moved from ${fmtDay(b.date)} ${time12(b.time)} to ${fmtDay(r.date)} ${time12(r.time)}${diff ? ` · price ${diff > 0 ? 'up' : 'down'} ${money(Math.abs(diff), true)}` : ''}`, at, by: r.by }], updatedAt: at };
-  await p.db.update(P.booking(a, b.id), { date: r.date, time: r.time, session: sessionKey(b.tourId, r.date, r.time), changes: b.changes + 1, updatedAt: at });
+  const moved: Booking = { ...b, date: r.date, time: r.time, session: sessionKey(b.tourId, r.date, r.time), changes: b.changes + 1, updatedAt: at };
+  await p.db.update(P.booking(a, b.id), { date: moved.date, time: moved.time, session: moved.session, changes: moved.changes, updatedAt: at });
   await p.db.set(P.order(a, o.id), next);
+  await emit(p, a, 'booking.updated', { booking: moved, change: 'rescheduled', from: { date: b.date, time: b.time } });
   if (diff < 0 && o.paid - o.refunded > totals.total) {
     next = await refundOrder(p, a, o.id, { amount: Math.min(-diff, o.paid - o.refunded - totals.total), bookingIds: [], reason: 'Price difference after reschedule', release: false, notify: r.notify, by: r.by });
   }
@@ -805,6 +822,7 @@ export async function checkIn(p: Platform, a: string, bookingId: string, r: { al
   const at = nowIso();
   const next = { ...b, guests, checkedIn: any, status: any ? ('checked-in' as const) : ('confirmed' as const), checkedInAt: any ? b.checkedInAt ?? at : null, updatedAt: at };
   await p.db.set(P.booking(a, b.id), next);
+  if (any && !b.checkedIn) await emit(p, a, 'booking.checked_in', { booking: next });
   return next;
 }
 

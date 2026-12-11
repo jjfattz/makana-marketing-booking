@@ -4,6 +4,16 @@
  * then dropped. Endpoints keep daily send counts for the success rate shown in Settings → Developers.
  *
  * Signature: header "makana-signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of `${t}.${body}` with the endpoint secret>".
+ * Body: { id, type, created, account, data }. What `data` holds for each event:
+ *   order.created       { order, bookings }            an order was placed (adding tours to an order sends booking.created only)
+ *   order.paid          { order, amount }              a payment was taken: in full, a deposit, or the rest of a deposit
+ *   order.refunded      { order, amount }              money went back to the guest (a refund, or a cancellation that refunded)
+ *   order.cancelled     { order, bookings, amount }    one or more bookings on the order were cancelled; amount is what went back
+ *   booking.created     { booking }                    one per booking in a new order
+ *   booking.updated     { booking, change }            change: confirmed (paid), rescheduled (with `from`), cancelled or details
+ *   booking.checked_in  { booking }                    the first guest on a booking checked in
+ *   customer.created    { customer }                   a new customer record, from a sale or an import
+ *   availability.changed { tourId, sessions, reason }  sessions closed, reopened, added, resized or repriced
  */
 import { createHmac } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -65,17 +75,22 @@ export const settle = () => Promise.all([...inflight]);
 /**
  * Queues an event for every endpoint that subscribed to it and starts the first send without waiting for it,
  * so a slow endpoint never slows a sale. If the process stops first, the job runner sends it later.
+ * Never throws: the change that raised the event has already been saved.
  */
 export async function emit(p: Platform, a: string, type: WebhookEvent, data: unknown) {
-  const hooks = (await p.db.list<Webhook>(P.webhooks(a))).filter((w) => w.on && (w.events as string[]).includes(type));
-  if (!hooks.length) return;
-  const payload = JSON.stringify({ id: `evt_${newId(16)}`, type, created: nowIso(), account: a, data });
-  for (const w of hooks) {
-    const d: Delivery = { id: newId(14), webhookId: w.id, type, payload, attempts: 0, nextAt: Date.now(), lastStatus: 0, createdAt: nowIso() };
-    await p.db.set(P.delivery(a, d.id), d);
-    const run = attempt(p, a, w, d).catch((e) => console.error(`webhook ${w.id}:`, (e as Error).message));
-    inflight.add(run);
-    void run.finally(() => inflight.delete(run));
+  try {
+    const hooks = (await p.db.list<Webhook>(P.webhooks(a))).filter((w) => w.on && (w.events as string[]).includes(type));
+    if (!hooks.length) return;
+    const payload = JSON.stringify({ id: `evt_${newId(16)}`, type, created: nowIso(), account: a, data });
+    for (const w of hooks) {
+      const d: Delivery = { id: newId(14), webhookId: w.id, type, payload, attempts: 0, nextAt: Date.now(), lastStatus: 0, createdAt: nowIso() };
+      await p.db.set(P.delivery(a, d.id), d);
+      const run = attempt(p, a, w, d).catch((e) => console.error(`webhook ${w.id}:`, (e as Error).message));
+      inflight.add(run);
+      void run.finally(() => inflight.delete(run));
+    }
+  } catch (e) {
+    console.error(`webhook ${type}:`, (e as Error).message);
   }
 }
 
