@@ -126,6 +126,7 @@ Tours, products, appointments and rentals are all one `catalog_item` with a `typ
 - **Checkout questions** are per booking, per guest, or per guest of one ticket type, with types including weight and height (units and limits), choices, yes/no, date, file upload and agreements. Answers attach to each guest and show on manifests.
 - **Add-ons** live in a shared library and are switched on per tour. Policies (disclaimer, cancellation, privacy) default from the account and can be overridden per tour with their own title and content.
 - **Website analytics** (#17): a business can add its Google Analytics 4 and Meta pixel IDs to each website, and the checkout reports purchases to them. **No cookie banner for now** (decided 2026-12-11): the guests are mostly in the US. Revisit if EU or UK visitors matter.
+- **Embeds on other websites** (#19): the booking components only run on a business's Makana sites and the domains it lists under Websites → a site → Embeds → Allowed sites (one list for the whole account). A domain can be credited to a reseller partner, whose commission then applies to bookings made there.
 - **Design**: one light style, no dark mode or theme switching. Near-black sidebar with large icons and text that collapses to icons (opens as an overlay on hover, preference saved); everything else white and light grey, dark grey primary buttons, and blue only for selection, focus and charts.
 
 ## Sections added beyond the original list

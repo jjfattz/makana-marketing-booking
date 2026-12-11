@@ -312,6 +312,21 @@ export interface SiteTraffic extends Omit<SiteVisits, 'prevVisits'> {
   otherVisits: number;
 }
 /** GET /sites/:s/status (#18): what the site page's header and Overview tab check besides traffic. */
+/** The site page's Embeds tab (#19, GET /sites/:s/embeds in services/api/src/routes/sites.ts). */
+export interface SiteEmbeds {
+  /** The components script for any website, and the account handle that goes in its data-account. */
+  script: string;
+  account: string;
+  /** The site's theme colours, for the live preview. */
+  colors: { brand: string; accent: string };
+  /** Tours the site sells, for the snippets and the preview. */
+  tours: { id: string; slug: string; name: string }[];
+  /** Each Makana site's address: the components always load there. */
+  hosted: { site: string; name: string; host: string }[];
+  /** The account's allowed sites (shared by all its websites), with the credited reseller's name. */
+  allowed: { domain: string; partnerId: string; partner: string; addedAt: string; addedBy: string }[];
+  resellers: { id: string; name: string; status: string }[];
+}
 export interface SiteStatus {
   /** Edits since the live version (pendingChanges in services/api/src/sites.ts); null when never published. */
   changes: number | null;

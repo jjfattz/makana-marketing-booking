@@ -35,6 +35,12 @@ async function call(method: string, path: string, tok: string, body?: unknown, o
 }
 /** A guest on a customer website: no token, another origin. */
 const guest = (method: string, path: string, body?: unknown) => call(method, `${B}${path}`, '', body, SITE_ORIGIN);
+/** A guest's request from a given page and IP address, so the per-IP limits on holds and checkout start afresh. */
+let ipN = 0;
+async function from(origin: string, method: string, path: string, body?: unknown) {
+  const res = await api.request(`${B}${path}`, { method, headers: { origin, 'x-forwarded-for': `198.51.100.${++ipN}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  return { status: res.status, json: (await res.json().catch(() => null)) as any };
+}
 const line = (tickets: Record<string, number>, extra: object = {}) => ({ tour: 'turtle-canyon-snorkel', site: siteId, date: DAY, time: '11:00', tickets, ...extra });
 const details = (extra: object = {}) => ({
   customer: { name: 'Ava Thompson', email: 'ava@example.com', phone: '+1 808 555 0100', marketing: true },
@@ -66,6 +72,12 @@ before(async () => {
   const sites = await call('GET', `${A}/sites`, owner);
   siteId = sites.json[0]?.id ?? (await call('POST', `${A}/sites`, owner, { name: 'Kai Ocean Hawaii' })).json.id;
   assert.ok(siteId);
+  // The guests below book from another website, so the business allows it first (Embeds → Allowed sites, #19).
+  const allowed = await call('POST', `${A}/sites/${siteId}/embeds/allowed`, owner, { domain: 'https://www.KaiOceanHawaii.example/tours' });
+  assert.equal(allowed.status, 201, JSON.stringify(allowed.json));
+  assert.deepEqual(allowed.json.allowed.map((x: any) => x.domain), ['www.kaioceanhawaii.example']);
+  // Subdomains are included, and the bare domain the tests use is allowed too.
+  assert.equal((await call('POST', `${A}/sites/${siteId}/embeds/allowed`, owner, { domain: 'kaioceanhawaii.example' })).status, 201);
 });
 
 test('the components script and the booking routes are open to any website', async () => {
@@ -303,6 +315,100 @@ test('embeds on other sites book as partner embeds', async () => {
   assert.equal(order.siteId, '');
   const customers = (await call('GET', `${A}/customers`, owner)).json;
   assert.equal(customers.rows.find((x: any) => x.email === 'kim@example.com').source, 'kaioceanhawaii.example');
+});
+
+test('the components only run on allowed sites, the business’s Makana sites and the dashboard (#19)', async () => {
+  const tour = (origin?: string) => api.request(`${B}/tours/turtle-canyon-snorkel`, { headers: origin ? { origin } : {} });
+  // Another website the business never allowed: refused, with a reason the components recognise.
+  const no = await tour('https://copycat.example');
+  assert.equal(no.status, 403);
+  const body = (await no.json()) as any;
+  assert.equal(body.error.details.reason, 'not-allowed');
+  assert.match(body.error.message, /copycat\.example/);
+  // Allowed: subdomains of an allowed domain, the dashboard, the API itself, no Origin (servers), and the site's own address.
+  const ok = await tour('https://book.kaioceanhawaii.example');
+  assert.equal(ok.status, 200);
+  // Cached answers are kept per origin, so an allowed site's copy never reaches a refused one.
+  assert.match(ok.headers.get('vary') ?? '', /origin/i);
+  assert.equal((await tour('http://dash.test')).status, 200);
+  assert.equal((await tour('http://api.test')).status, 200);
+  assert.equal((await tour()).status, 200);
+  const site = (await call('GET', `${A}/sites/${siteId}`, owner)).json;
+  assert.equal((await tour(`https://${site.domains[0].host}`)).status, 200);
+  // A look-alike that only ends with the same letters isn't a subdomain.
+  assert.equal((await tour('https://evilkaioceanhawaii.example')).status, 403);
+  // Sandboxed frames (the theme editor's preview) send Origin "null": they may read and quote, but not hold or book.
+  assert.equal((await tour('null')).status, 200);
+  const nullHold = await from('null', 'POST', '/holds', line({ adult: 1 }));
+  assert.equal(nullHold.status, 403);
+  // A refused site can't hold seats or check out either.
+  const held = await from('https://copycat.example', 'POST', '/holds', line({ adult: 1 }));
+  assert.equal(held.status, 403);
+  const one = { guests: [{ name: '', answers: { 'turtle-q2': 'Strong swimmer' } }] };
+  const paid = await from('https://copycat.example', 'POST', '/checkout', { ...line({ adult: 1 }, { site: '' }), ...details(one) });
+  assert.equal(paid.status, 403);
+  // The components hide themselves on a refusal.
+  assert.match(await (await api.request('/v1/embed.js')).text(), /reason === 'not-allowed'/);
+});
+
+test('allowed sites: add and remove from the Embeds tab, credited to a reseller partner', async () => {
+  const E = `${A}/sites/${siteId}/embeds`;
+  const view = await call('GET', E, owner);
+  assert.equal(view.status, 200);
+  assert.equal(view.json.account, 'kai');
+  assert.equal(view.json.script, 'http://api.test/v1/embed.js');
+  assert.ok(view.json.tours.some((t: any) => t.slug === 'turtle-canyon-snorkel'));
+  assert.ok(view.json.hosted.some((h: any) => h.site === siteId));
+  // Not a domain, Makana's own domains, the business's own Makana site, a duplicate, a supplier as the partner.
+  assert.equal((await call('POST', `${E}/allowed`, owner, { domain: 'not a domain' })).status, 400);
+  assert.equal((await call('POST', `${E}/allowed`, owner, { domain: '10.0.0.1' })).status, 400);
+  assert.equal((await call('POST', `${E}/allowed`, owner, { domain: 'makana.marketing' })).status, 400);
+  assert.equal((await call('POST', `${E}/allowed`, owner, { domain: 'someone-else.makana.marketing' })).status, 400);
+  const site = (await call('GET', `${A}/sites/${siteId}`, owner)).json;
+  assert.match((await call('POST', `${E}/allowed`, owner, { domain: site.domains[0].host })).json.error.message, /load there already/);
+  assert.equal((await call('POST', `${E}/allowed`, owner, { domain: 'kaioceanhawaii.example' })).status, 409);
+  const supplier = await call('POST', `${A}/partners`, owner, { kind: 'supplier', name: 'Reef Co.', commission: 20 });
+  assert.equal(supplier.status, 201, JSON.stringify(supplier.json));
+  assert.equal((await call('POST', `${E}/allowed`, owner, { domain: 'reef.example', partnerId: supplier.json.id })).status, 400);
+
+  // Halekai Hotel sells on its own site at 10% commission.
+  const hotel = await call('POST', `${A}/partners`, owner, { kind: 'reseller', name: 'Halekai Hotel', commission: 10 });
+  assert.equal(hotel.status, 201, JSON.stringify(hotel.json));
+  const added = await call('POST', `${E}/allowed`, owner, { domain: 'halekaihotel.example', partnerId: hotel.json.id });
+  assert.equal(added.status, 201, JSON.stringify(added.json));
+  const row = added.json.allowed.find((x: any) => x.domain === 'halekaihotel.example');
+  assert.equal(row.partner, 'Halekai Hotel');
+  assert.equal(row.addedBy, 'Leilani Kahale');
+  assert.ok(added.json.resellers.some((x: any) => x.id === hotel.json.id));
+  assert.ok(!added.json.resellers.some((x: any) => x.id === supplier.json.id));
+
+  const one = { guests: [{ name: '', answers: { 'turtle-q2': 'Strong swimmer' } }] };
+  const r = await from('https://www.halekaihotel.example', 'POST', '/checkout', { ...line({ adult: 1 }, { site: '' }), ...details({ ...one, customer: { name: 'Noah Fischer', email: 'noah@example.de', phone: '+49 30 5550 1847' } }) });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const order = (await call('GET', `${A}/orders/${r.json.order.id}`, owner)).json.order as Order;
+  assert.equal(order.channel, 'embed');
+  assert.equal(order.partnerId, hotel.json.id);
+  assert.equal(order.partner, 'Halekai Hotel');
+  assert.equal(order.commission, Math.round(order.totals.total * 0.1));
+  const customers = (await call('GET', `${A}/customers`, owner)).json;
+  assert.equal(customers.rows.find((x: any) => x.email === 'noah@example.de').source, 'Halekai Hotel (embed)');
+
+  // A paused reseller isn't credited, though the site stays allowed.
+  await call('PATCH', `${A}/partners/${hotel.json.id}`, owner, { status: 'paused' });
+  const r2 = await from('https://halekaihotel.example', 'POST', '/checkout', { ...line({ adult: 1 }, { site: '' }), ...details({ ...one, customer: { name: 'Ida Fischer', email: 'ida@example.de', phone: '+49 30 5550 1848' } }) });
+  assert.equal(r2.status, 201, JSON.stringify(r2.json));
+  assert.equal(((await call('GET', `${A}/orders/${r2.json.order.id}`, owner)).json.order as Order).partnerId, '');
+
+  // Removing it stops the components there at once, and both changes are in the audit log.
+  const gone = await call('DELETE', `${E}/allowed/halekaihotel.example`, owner);
+  assert.equal(gone.status, 200);
+  assert.ok(!gone.json.allowed.some((x: any) => x.domain === 'halekaihotel.example'));
+  assert.equal((await api.request(`${B}/tours/turtle-canyon-snorkel`, { headers: { origin: 'https://halekaihotel.example' } })).status, 403);
+  assert.equal((await call('DELETE', `${E}/allowed/halekaihotel.example`, owner)).status, 404);
+  const log = (await call('GET', `${A}/audit`, owner)).json;
+  const whats = (Array.isArray(log) ? log : log.rows ?? log.entries ?? []).map((x: any) => x.what).join('\n');
+  assert.match(whats, /Allowed booking components on halekaihotel\.example · credited to Halekai Hotel/);
+  assert.match(whats, /Stopped allowing booking components on halekaihotel\.example/);
 });
 
 test('cancellation wording guests read', () => {

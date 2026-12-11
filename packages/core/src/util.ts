@@ -81,6 +81,28 @@ export function apexOf(host: string): string {
   return parts.slice(-n).join('.');
 }
 
+/**
+ * Cleans a domain typed into Embeds → Allowed sites (#19): "https://www.Hotel.com/book" -> "www.hotel.com". Looser
+ * than `normalizeHost`, because this is only compared with the Origin of a page, never put in DNS: test names
+ * (.example, .test) and "localhost" are fine. Returns null for anything that isn't a host name, and for IP addresses.
+ */
+export function embedDomain(input: string): string | null {
+  const raw = input.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/\.$/, '');
+  if (raw === 'localhost') return raw;
+  if (!raw || raw.length > 253 || !raw.includes('.') || /^[\d.]+$/.test(raw)) return null;
+  const labels = raw.split('.');
+  if (labels.some((l) => !l || l.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(l))) return null;
+  if (!/^[a-z]{2,63}$|^xn--[a-z0-9-]+$/.test(labels.at(-1)!)) return null;
+  return raw;
+}
+
+/** True when `host` is `domain` or one of its subdomains ("www.hotel.com" is covered by "hotel.com"). */
+export function hostCovered(host: string, domain: string): boolean {
+  const h = host.toLowerCase();
+  const d = domain.toLowerCase();
+  return h === d || h.endsWith(`.${d}`);
+}
+
 /** A record name as a registrar wants it: relative to the domain, "@" for the domain itself. */
 export function relativeName(name: string, apex: string): string {
   const n = name.toLowerCase().replace(/\.$/, '');

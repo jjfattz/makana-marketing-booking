@@ -1,6 +1,6 @@
-/** Sites, pages, menus, redirects, deploys, publishing and visits. */
+/** Sites, pages, menus, redirects, deploys, publishing, visits and the Embeds tab's allowed sites. */
 import { Hono, type Context } from 'hono';
-import { DomainInput, addDays, can, dayIn, type Order, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
+import { AccountSettings, DomainInput, addDays, can, dayIn, embedDomain, hostCovered, type Account, type AllowedSite, type Partner, type Order, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
 import type { Platform } from '@makana/platform';
 import { presetTemplate, PAGE_PRESETS, PREVIEW_DEFAULTS, themePreview } from '@makana/themes';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
@@ -8,6 +8,7 @@ import { createSite, noteEdit, pendingChanges, publishSite, repointMenu, siteTou
 import { checkDomain, connectDomain, makePrimary, recordsText, removeDomain, syncHosts } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { siteTraffic, visitDays } from '../visits.ts';
+import { audit, primaryDomain, settingsOf } from '../booking.ts';
 
 /** Site settings that are built into the pages, so changing one needs a publish (security goes to the edge at once). */
 const BUILT_FIELDS = ['name', 'tours', 'tourPrefix', 'categoryPrefix', 'locale', 'analytics'] as const;
@@ -22,18 +23,26 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     return site;
   };
   const view = (s: Site) => ({ ...s, url: siteUrl(s, p) });
+  const hostOf = (url: string) => {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  };
 
   /**
    * What the Websites cards show besides the site itself (#16): the main theme's colours and hero art
    * (`themePreview`), and the number of pages in the live build. Builds made before deploys recorded `pages` are
    * counted from the build's `_makana/site.json`. A theme that can't be read falls back to Harbor's look.
    */
+  /** The main theme's colours and hero art (themePreview); Harbor's look when the theme can't be read. */
+  const lookOf = async (a: string, s: Site) => {
+    const theme = s.mainThemeId ? await p.db.get<Theme>(P.theme(a, s.id, s.mainThemeId)) : null;
+    return theme ? await store.load(a, theme).then(({ files }) => themePreview(files), () => PREVIEW_DEFAULTS) : PREVIEW_DEFAULTS;
+  };
   const card = async (a: string, s: Site) => {
-    const [theme, live] = await Promise.all([
-      s.mainThemeId ? p.db.get<Theme>(P.theme(a, s.id, s.mainThemeId)) : null,
-      s.liveVersion != null ? p.db.get<Deploy>(P.deploy(a, s.id, `v${s.liveVersion}`)) : null
-    ]);
-    const preview = theme ? await store.load(a, theme).then(({ files }) => themePreview(files), () => PREVIEW_DEFAULTS) : PREVIEW_DEFAULTS;
+    const [preview, live] = await Promise.all([lookOf(a, s), s.liveVersion != null ? p.db.get<Deploy>(P.deploy(a, s.id, `v${s.liveVersion}`)) : null]);
     let pages: number | null = live?.pages ?? null;
     if (pages == null && s.liveVersion != null) {
       const built = await p.sites.get(`${s.id}/v${s.liveVersion}/_makana/site.json`).catch(() => null);
@@ -273,6 +282,83 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     await p.db.delete(P.redirect(c.get('account').id, c.req.param('s'), c.req.param('id')));
     await noteEdit(p, c.get('account').id, c.req.param('s'), `redirect-deleted:${c.req.param('id')}`);
     return c.json({ ok: true });
+  });
+
+  /* ---------- embeds (#19) ---------- */
+
+  /**
+   * The site page's Embeds tab: the script tag for any website, the site's tours for the component snippets, and the
+   * account's allowed sites. Allowed sites belong to the account, not the site (the script takes only the account),
+   * so every site's Embeds tab shows the same list. `hosted` is each Makana site's address, where the components
+   * always load. The check itself is embedAccess in routes/book.ts.
+   */
+  const embedsView = async (acct: Account, site: Site) => {
+    const [tours, settings, sites, partners, look] = await Promise.all([siteTours(p, acct.id, site), settingsOf(p, acct.id), p.db.list<Site>(P.sites(acct.id)), p.db.list<Partner>(P.partners(acct.id)), lookOf(acct.id, site)]);
+    const resellers = partners.filter((x) => x.kind === 'reseller').sort((x, y) => x.name.localeCompare(y.name));
+    const name = new Map(partners.map((x) => [x.id, x.name]));
+    return {
+      script: `${p.config.apiUrl}/v1/embed.js`,
+      /** The site's theme colours, for the live preview of the calendar. */
+      colors: { brand: look.brand, accent: look.accent },
+      account: acct.handle,
+      // The business's own tours before resold ones, the most reviewed first, so the snippets name its best sellers.
+      tours: tours
+        .sort((x, y) => Number(x.source === 'resale') - Number(y.source === 'resale') || (y.rating?.count ?? 0) - (x.rating?.count ?? 0) || x.name.localeCompare(y.name))
+        .map((t) => ({ id: t.id, slug: t.slug, name: t.name })),
+      hosted: sites.map((s) => ({ site: s.id, name: s.name, host: primaryDomain(s) })),
+      allowed: settings.embeds.allowed.map((x) => ({ ...x, partner: x.partnerId ? (name.get(x.partnerId) ?? '') : '' })),
+      resellers: resellers.map((x) => ({ id: x.id, name: x.name, status: x.status }))
+    };
+  };
+  r.get('/sites/:s/embeds', need('websites'), async (c) => {
+    const acct = c.get('account');
+    return c.json(await embedsView(acct, await loadSite(acct.id, c.req.param('s'))));
+  });
+  r.post('/sites/:s/embeds/allowed', need('websites', 'full'), async (c) => {
+    const acct = c.get('account');
+    const site = await loadSite(acct.id, c.req.param('s'));
+    const b = await body(c, z.object({ domain: z.string().max(300), partnerId: z.string().max(40).default('') }));
+    const domain = embedDomain(b.domain);
+    if (!domain) throw badRequest('Enter a domain like hotel-site.com');
+    const sites = await p.db.list<Site>(P.sites(acct.id));
+    const own = sites.find((s) => s.domains.some((d) => d.host === domain));
+    if (own) throw badRequest(`${domain} is your Makana site ${own.name}, so the components load there already.`);
+    // Allowing Makana's free-address domain would let every business's free site sell this account's tours. Locally
+    // the dashboard and API are on "localhost", which isn't skipped so test names like hotel.localhost can be allowed.
+    const makana = [p.config.siteDomain, hostOf(p.config.websiteUrl), hostOf(p.config.dashboardUrl), hostOf(p.config.apiUrl)].filter((h) => h.includes('.'));
+    if (makana.some((m) => hostCovered(domain, m) || hostCovered(m, domain))) throw badRequest(`${domain} is one of Makana’s own domains. Your Makana sites load the components already.`);
+    let partner: Partner | null = null;
+    if (b.partnerId) {
+      partner = await p.db.get<Partner>(P.partner(acct.id, b.partnerId));
+      if (!partner || partner.kind !== 'reseller') throw badRequest('Choose a reseller partner, or none');
+    }
+    const member = c.get('member');
+    await p.db.transaction(async (tx) => {
+      const raw = (await tx.get<Record<string, unknown>>(P.settings(acct.id))) ?? {};
+      const cur = AccountSettings.parse(raw).embeds.allowed;
+      if (cur.some((x) => x.domain === domain)) throw conflict(`${domain} is allowed already`);
+      if (cur.length >= 100) throw badRequest('You can allow up to 100 sites');
+      const entry: AllowedSite = { domain, partnerId: partner?.id ?? '', addedAt: nowIso(), addedBy: member.name || member.email };
+      tx.set(P.settings(acct.id), { ...raw, embeds: { allowed: [...cur, entry] } });
+    });
+    await audit(p, acct.id, { name: member.name || member.email, uid: member.uid }, `Allowed booking components on ${domain}${partner ? ` · credited to ${partner.name}` : ''}`);
+    return c.json(await embedsView(acct, site), 201);
+  });
+  r.delete('/sites/:s/embeds/allowed/:domain', need('websites', 'full'), async (c) => {
+    const acct = c.get('account');
+    const site = await loadSite(acct.id, c.req.param('s'));
+    const domain = c.req.param('domain').toLowerCase();
+    let found = false;
+    await p.db.transaction(async (tx) => {
+      const raw = (await tx.get<Record<string, unknown>>(P.settings(acct.id))) ?? {};
+      const cur = AccountSettings.parse(raw).embeds.allowed;
+      found = cur.some((x) => x.domain === domain);
+      if (found) tx.set(P.settings(acct.id), { ...raw, embeds: { allowed: cur.filter((x) => x.domain !== domain) } });
+    });
+    if (!found) throw notFound(`${domain} isn’t on the list`);
+    const member = c.get('member');
+    await audit(p, acct.id, { name: member.name || member.email, uid: member.uid }, `Stopped allowing booking components on ${domain}`);
+    return c.json(await embedsView(acct, site));
   });
 
   /* ---------- quick list for pickers ---------- */

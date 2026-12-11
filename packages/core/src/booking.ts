@@ -548,6 +548,19 @@ export const AlertPrefs = z.object({
 });
 export type AlertPrefs = z.infer<typeof AlertPrefs>;
 
+/**
+ * A website, other than the account's own Makana sites, where the booking components may run (#19; Websites → a site
+ * → Embeds → Allowed sites). Subdomains are included. Orders placed there are credited to `partnerId` (a reseller
+ * partner, with its commission) when one is set. Domains are cleaned by `embedDomain` in util.ts.
+ */
+export const AllowedSite = z.object({
+  domain: z.string().min(1).max(253),
+  partnerId: z.string().max(40).default(''),
+  addedAt: z.string().default(''),
+  addedBy: text(120).default('')
+});
+export type AllowedSite = z.infer<typeof AllowedSite>;
+
 export const AccountSettings = z.object({
   legalName: text(160).default(''),
   supportEmail: z.string().max(200).default(''),
@@ -606,6 +619,8 @@ export const AccountSettings = z.object({
     .object({ on: z.boolean().default(true), amounts: z.array(cents).default([5000, 10000, 15000, 25000]), custom: z.boolean().default(true), min: cents.default(2500), years: z.number().int().min(1).max(10).default(5), design: z.string().default('sunset'), note: text(300).default('') })
     .prefault({}),
   slack: z.object({ channel: z.string().default('') }).prefault({}),
+  /** Where the booking components may run besides the account's own Makana sites (#19). Empty: only on those. */
+  embeds: z.object({ allowed: z.array(AllowedSite).max(100).default([]) }).prefault({}),
   setupDismissed: z.boolean().default(false),
   closeRequestedAt: z.string().default('')
 });

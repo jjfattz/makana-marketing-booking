@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PagePatch, TourPatch, TourInput, can, formatMoney, slugify, durationLabel, time12 } from '../src/index.ts';
+import { AccountSettings, PagePatch, TourPatch, TourInput, can, embedDomain, formatMoney, hostCovered, slugify, durationLabel, time12 } from '../src/index.ts';
 
 test('patch bodies never fill in defaults for fields that were not sent', () => {
   assert.deepEqual(PagePatch.parse({ path: '/events' }), { path: '/events' });
@@ -54,4 +54,17 @@ test('discounts: the bigger one wins, combinable ones stack, and never more than
   const huge = discountsFor([line], { ...o, promo: { ...promo, kind: 'order', value: 9000 }, autos: [{ ...auto, combine: true, kind: 'amount', value: 5000 }] });
   assert.equal(huge.amount, 10000, 'capped at the tickets');
   assert.deepEqual(huge.discounts.map((d) => d.amount), [5000, 5000]);
+});
+
+test('allowed sites for the booking components: cleaned domains, subdomains covered (#19)', () => {
+  assert.equal(embedDomain('https://www.Hotel-Site.com/book?x=1'), 'www.hotel-site.com');
+  assert.equal(embedDomain('halekaihotel.example:8080'), 'halekaihotel.example');
+  assert.equal(embedDomain('localhost'), 'localhost');
+  for (const bad of ['', 'hotel', '10.0.0.1', 'bad_name.com', 'a..com', 'hotel.c0m', 'not a domain']) assert.equal(embedDomain(bad), null, bad);
+  assert.ok(hostCovered('www.hotel.com', 'hotel.com'));
+  assert.ok(hostCovered('Hotel.com', 'hotel.com'));
+  assert.ok(!hostCovered('myhotel.com', 'hotel.com'));
+  assert.ok(!hostCovered('hotel.com', 'www.hotel.com'));
+  // Accounts saved before #19 have no list: the components run only on their Makana sites.
+  assert.deepEqual(AccountSettings.parse({}).embeds, { allowed: [] });
 });

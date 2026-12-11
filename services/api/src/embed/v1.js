@@ -5,7 +5,8 @@
  *   <makana-calendar tour="sunset-sail"></makana-calendar>   live dates, times and prices, with a button into checkout
  *   <makana-book tour="sunset-sail">Book now</makana-book>    a button that opens the booking flow in an overlay
  *
- * Makana-hosted sites load it with ?account=…&site=… so bookings are credited to the site.
+ * Makana-hosted sites load it with ?account=…&site=… so bookings are credited to the site. On any other site the
+ * components only load where the business allows them (Websites → Embeds → Allowed sites, #19); elsewhere they hide.
  * Attributes: tour (id or slug), account and site (override the script's), label, prices="false", seats="false".
  * Colours come from the page: --mk-accent, --mk-accent-text, --mk-text, --mk-muted, --mk-line, --mk-bg, --mk-radius,
  * falling back to a Makana theme's --button, --button-text, --text, --muted, --line, --bg and --radius.
@@ -85,6 +86,23 @@
         window.fbq('track', 'Purchase', { value, currency, content_ids: [tour.slug || tour.id], content_name: tour.name, content_type: 'product', num_items: guests || 1 }, { eventID: `makana-${order.number}` });
       }
     } catch (e) { /* analytics must never break a booking */ }
+  }
+
+  /**
+   * The business hasn't allowed its components on this site (#19; Websites → Embeds → Allowed sites; the check is
+   * embedAccess in routes/book.ts). The component hides itself, so guests see nothing broken, and the reason goes to
+   * the console once for whoever is setting the site up.
+   */
+  let warned = false;
+  function refused(el, e) {
+    if (!(e && e.status === 403 && e.details && e.details.reason === 'not-allowed')) return false;
+    el.hidden = true;
+    el.style.display = 'none';
+    if (!warned) {
+      warned = true;
+      console.warn(`Makana: ${e.message}`);
+    }
+    return true;
   }
 
   const cfgOf = (el) => ({ account: el.getAttribute('account') || CONFIG.account, site: el.getAttribute('site') || CONFIG.site, tour: el.getAttribute('tour') || '' });
@@ -260,6 +278,7 @@
       try {
         this.info = await loadTour(this.cfg);
       } catch (e) {
+        if (refused(this, e)) return;
         box.innerHTML = `<p class="err" role="alert">${esc(e.message)}</p>`;
         return;
       }
@@ -297,6 +316,9 @@
         const c = cfg();
         if (c.account && c.tour) openCheckout(c, {});
       });
+      // Asks once whether this site may book (the tour is fetched once per page and reused by the checkout).
+      const c = cfg();
+      if (c.account && c.tour) loadTour(c).catch((e) => refused(this, e));
     }
   }
 
