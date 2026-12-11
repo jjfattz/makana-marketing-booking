@@ -6,6 +6,9 @@ Writes, into apps/dashboard/public (and copies the three brand files into mockup
   brand/makana-logo.png           full lockup (crown + MAKANA MARKETING), transparent, navy lettering: light backgrounds
   brand/makana-logo-reversed.png  the same with white lettering: dark backgrounds and photos (the sign-in page)
   brand/makana-mark.png           the crown alone (with the hibiscus and wave), transparent: the sidebar and small tiles
+  brand/makana-wordmark-white.png MAKANA MARKETING in white with the gold rules, transparent: the open sidebar, next to
+                                  the crown. Cropped from docs/brand/makana-wordmark-white-source.png (the designer's
+                                  transparent 1536x214 file), not cut from the main logo
   favicon.png                     64x64 crown, transparent
   apple-touch-icon.png            180x180 crown on white
 
@@ -26,6 +29,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / 'docs/brand/makana-logo-source.png'
+WORDMARK_SRC = ROOT / 'docs/brand/makana-wordmark-white-source.png'
 PUBLIC = ROOT / 'apps/dashboard/public'
 MOCKUP = ROOT / 'mockup/assets/brand'
 
@@ -83,7 +87,13 @@ mark = save(rgb, MARK_BOX, PUBLIC / 'brand/makana-mark.png', 256)
 square(mark, 64, 1, (0, 0, 0, 0)).save(PUBLIC / 'favicon.png', optimize=True)
 square(mark, 180, 18, (255, 255, 255, 255)).convert('RGB').save(PUBLIC / 'apple-touch-icon.png', optimize=True)
 
+# the white wordmark is already transparent: trim it to its letters (plus 2px) and scale it to 3x its 160px slot
+wm = Image.open(WORDMARK_SRC).convert('RGBA')
+x0, y0, x1, y1 = Image.fromarray((np.array(wm)[..., 3] > 8).astype(np.uint8) * 255).getbbox()
+wm = wm.crop((x0 - 2, y0 - 2, x1 + 2, y1 + 2))
+wm.resize((480, round(wm.height * 480 / wm.width)), Image.LANCZOS).save(PUBLIC / 'brand/makana-wordmark-white.png', optimize=True)
+
 MOCKUP.mkdir(parents=True, exist_ok=True)
-for name in ('makana-logo.png', 'makana-logo-reversed.png', 'makana-mark.png'):
+for name in ('makana-logo.png', 'makana-logo-reversed.png', 'makana-mark.png', 'makana-wordmark-white.png'):
     shutil.copy(PUBLIC / 'brand' / name, MOCKUP / name)
 print('wrote', PUBLIC / 'brand', 'and', MOCKUP)

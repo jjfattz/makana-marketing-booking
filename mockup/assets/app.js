@@ -73,7 +73,7 @@
     const rail = document.body.classList.contains('rail');
     document.getElementById('side').innerHTML = `
       <div class="side-head">
-        <a class="brand" href="${hq ? '#hq' : '#home'}">${MK.logo()}<span class="brand-name fade">Makana<small>${hq ? 'Platform admin' : 'Booking & sites'}</small></span></a>
+        <a class="brand" href="${hq ? '#hq' : '#home'}">${MK.logo()}<img class="brand-word fade" src="assets/brand/makana-wordmark-white.png" alt="Makana"></a>
         <button class="pin-btn fade hide-touch" type="button" data-act="rail-toggle" title="${rail ? 'Keep sidebar open' : 'Collapse sidebar'} ( [ )" aria-label="${rail ? 'Keep sidebar open' : 'Collapse sidebar'}">${icon(rail ? 'pin' : 'collapse')}</button>
       </div>
       <nav class="nav" aria-label="Main">

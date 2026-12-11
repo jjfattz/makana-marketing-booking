@@ -29,7 +29,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 
 | Area | State |
 |---|---|
-| Brand: the Makana crown logo | Built (2026-12-11). The crown mark (`Logo` in `apps/dashboard/src/ui.tsx`) in the sidebar, the workspace switcher, the HQ menu item and the setup page; the full MAKANA MARKETING lockup (`LogoFull`) on the sign-in page (white lettering, over the photo) and the request-access page; the crown as the favicon and Apple touch icon. Same in the mockup. See "The Makana logo" under Decisions |
+| Brand: the Makana crown logo | Built (2026-12-11). In the open sidebar, the crown mark followed by the white MAKANA MARKETING wordmark (`.brand-word` in `App.tsx`, added the same day at the owner's request); in the icon rail, the crown alone. The crown mark (`Logo` in `apps/dashboard/src/ui.tsx`) also in the workspace switcher, the HQ menu item and the setup page; the full MAKANA MARKETING lockup (`LogoFull`) on the sign-in page (white lettering, over the photo) and the request-access page; the crown as the favicon and Apple touch icon. Same in the mockup. See "The Makana logo" under Decisions |
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The other tabs still need a side-by-side check (#19 to #21) |
@@ -182,14 +182,19 @@ the screenshots. Needs Google Chrome (set
   `docs/brand/makana-logo-source.png`; `scripts/make-logo-assets.py` cuts it into transparent PNGs in
   `apps/dashboard/public/brand/` (copied to `mockup/assets/brand/`) plus `favicon.png` and `apple-touch-icon.png`.
   Its header says how to run it (Pillow and NumPy in a throwaway venv; the project doesn't depend on Python).
-  - **Two versions, by size.** The full lockup is too wide and its lettering too small for the 38px sidebar slot (and
-    the icon rail is 76px wide), so the sidebar and other small spots use the **crown mark** alone next to the word
-    "Makana" as before, and the **full lockup** is used only where there's room: the sign-in page and the
-    request-access pages. The setup checklist page keeps the mark and "Makana · business name".
+  - **Versions by size.** The stacked lockup is too wide and its lettering too small for the 38px sidebar slot (and
+    the icon rail is 76px wide), so small spots use the **crown mark**, and the **full lockup** is used only where
+    there's room: the sign-in page and the request-access pages. The setup checklist page keeps the mark and
+    "Makana · business name" (on white, where the white wordmark wouldn't show).
+  - **The open sidebar** shows the crown, then the designer's **white wordmark** (MAKANA MARKETING with the gold
+    rules, 150px wide, `brand/makana-wordmark-white.png`, cropped from `docs/brand/makana-wordmark-white-source.png`)
+    in place of the "Makana · Booking & sites" / "Makana · Platform admin" text; the owner asked for it on
+    2026-12-11. It has the `fade` class, so the icon rail shows the crown alone. The wordmark's alt text is "Makana".
   - **The crown sits straight on the background**, with no white tile behind it (the old "M" glyph had one). Its
     gold reads on the near-black sidebar and on white. The tiles in the workspace switcher and the HQ menu item keep
     their `--hq` navy background in HQ mode, which still marks HQ; the sidebar's light-blue HQ tile is gone (HQ still
-    has "Platform admin", the HQ banner and the blue active-item bar).
+    has the "Makana HQ" nav heading and workspace switcher, the support banner and the blue active-item bar; the
+    sidebar's "Platform admin" subtitle went with the wordmark).
   - **Navy lettering only on light backgrounds.** Over a photo or a dark panel use `LogoFull reversed`
     (`makana-logo-reversed.png`, white lettering); on the sign-in photo it also gets a soft drop shadow.
   - The hibiscus stays white (it's kept opaque inside the inner gold triangle), so it shows on the dark sidebar.
