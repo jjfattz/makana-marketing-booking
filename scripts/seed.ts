@@ -315,7 +315,7 @@ async function addDnsRecords(host: string, only: (r: { type: string; purpose: st
  * Connects custom domains through the real API. Live ones get every record and a certificate issued two weeks ago;
  * Kona Night Dives is part way, as in the mockup: only the www CNAME is in place.
  */
-async function makeSite(name: string, handle: string, custom: { host: string; www: boolean; live: boolean } | null, publish: boolean) {
+async function makeSite(name: string, handle: string, custom: { host: string; www: boolean; live: boolean } | null, publish: boolean, look?: { brand: string; accent: string; scene: string }) {
   const site = await call(owner, 'POST', `${A}/sites`, { name, handle });
   const S = `${A}/sites/${site.id}`;
   if (handle === 'kai-ocean') {
@@ -338,12 +338,35 @@ async function makeSite(name: string, handle: string, custom: { host: string; ww
     // Two passes: request the certificate, then find it issued.
     for (let i = 0; i < 2; i++) await call(owner, 'POST', `${S}/domains/${custom.host}/check`);
   }
+  if (look) await setLook(S, site.mainThemeId, look);
   const deploy = publish ? await call(owner, 'POST', `${S}/publish`) : null;
   return { site: (await p.db.get<Site>(P.site(a, site.id)))!, url: site.url as string, deploy };
 }
+
+/**
+ * Gives a site its own colours and hero art through the theme editor's API, as an owner would in the design editor,
+ * so the Websites cards (#16) look like the mockup's: Harbor's five colour schemes with the brand colour as the
+ * dark "Brand" scheme and links, the accent on every button, and the hero's placeholder art.
+ */
+async function setLook(S: string, themeId: string, look: { brand: string; accent: string; scene: string }) {
+  const T = `${S}/themes/${themeId}`;
+  const cur = JSON.parse((await call(owner, 'GET', `${T}/file?path=config/settings_data.json`)).content);
+  const scheme = (name: string, background: string, text: string, button: string, link: string) => ({ name, settings: { background, text, button, button_text: '#ffffff', link } });
+  const color_schemes = {
+    light: scheme('Light', '#ffffff', '#16201f', look.accent, look.brand),
+    sand: scheme('Sand', '#f6efe4', '#16201f', look.accent, look.brand),
+    brand: scheme('Brand', look.brand, '#ffffff', look.accent, '#ffffff'),
+    accent: scheme('Accent', look.accent, '#ffffff', look.brand, '#ffffff'),
+    dark: scheme('Dark', '#111615', '#f2f3f1', look.accent, '#ffffff')
+  };
+  await call(owner, 'PUT', `${T}/settings`, { data: { ...cur, current: { ...cur.current, color_schemes } } });
+  const index = (await call(owner, 'GET', `${T}/template?name=index`)).json;
+  index.sections.hero.settings.placeholder = look.scene;
+  await call(owner, 'PUT', `${T}/template?name=index`, { json: index });
+}
 const main = await makeSite('Kai Ocean Adventures', 'kai-ocean', { host: 'kaioceanhawaii.com', www: true, live: true }, true);
-const whales = await makeSite('Whale Season 2026–27', 'whales', { host: 'whales.kaioceanhawaii.com', www: false, live: true }, true);
-const kona = await makeSite('Kona Night Dives', 'kona-night-dives', { host: 'konanightdives.com', www: true, live: false }, false);
+const whales = await makeSite('Whale Season 2026–27', 'whales', { host: 'whales.kaioceanhawaii.com', www: false, live: true }, true, { brand: '#173f5c', accent: '#f2b632', scene: 'whale' });
+const kona = await makeSite('Kona Night Dives', 'kona-night-dives', { host: 'konanightdives.com', www: true, live: false }, false, { brand: '#0b1d3a', accent: '#7fd3ff', scene: 'night' });
 // The Kona site only sells the night snorkel; the main site keeps the old sunset URL working.
 await call(owner, 'PATCH', `${A}/sites/${kona.site.id}`, { tours: [tourId.manta!] });
 await call(owner, 'POST', `${A}/sites/${main.site.id}/redirects`, { from: '/tours/sunset-cruise', to: '/tours/sunset-sail-mai-tai-cruise' });

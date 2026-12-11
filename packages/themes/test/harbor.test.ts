@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sampleTours, sampleCategories, SAMPLE_MENUS, type Page } from '@makana/core';
-import { loadLibraryTheme, checkTheme, ThemeRenderer, buildSite, blankTheme, presetTemplate, unzipTheme, zipTheme, sectionFromSchema, type SiteData } from '../src/index.ts';
+import { loadLibraryTheme, checkTheme, ThemeRenderer, buildSite, blankTheme, presetTemplate, unzipTheme, zipTheme, sectionFromSchema, themePreview, PREVIEW_DEFAULTS, type SiteData } from '../src/index.ts';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const page = (id: string, title: string, path: string, template: string, system = false): Page => ({ id, title, path, template, status: 'published', system, seo: { title: '', description: '', noindex: false }, createdAt: NOW, updatedAt: NOW });
@@ -155,4 +155,26 @@ test('zip round trip strips a top folder and rejects bad paths', () => {
   const { entries, skipped } = unzipTheme(zip);
   assert.deepEqual(entries.map((e) => e.path).sort(), ['layout/theme.liquid', 'sections/a.liquid']);
   assert.equal(skipped.length, 2);
+});
+
+test('theme preview: Harbor’s colours and hero art, then saved settings win', async () => {
+  const { text } = await loadLibraryTheme('harbor');
+  assert.deepEqual(themePreview(text), { brand: '#0f3b4c', accent: '#ff7a59', scene: 'sunset', image: null });
+
+  const files = new Map(text);
+  const schemes = { light: { name: 'Light', settings: { background: '#ffffff', text: '#111111', button: '#f2b632', link: '#173f5c' } }, deep: { name: 'Deep', settings: { background: '#173f5c', text: '#ffffff', button: '#f2b632', link: '#ffffff' } } };
+  files.set('config/settings_data.json', JSON.stringify({ current: { color_schemes: schemes } }));
+  const index = JSON.parse(text.get('templates/index.json')!);
+  index.sections.hero.settings.placeholder = 'whale';
+  files.set('templates/index.json', JSON.stringify(index));
+  assert.deepEqual(themePreview(files), { brand: '#173f5c', accent: '#f2b632', scene: 'whale', image: null });
+
+  index.sections.hero.settings.image = { src: '/media/hero.jpg', alt: '' };
+  files.set('templates/index.json', JSON.stringify(index));
+  assert.equal(themePreview(files).image, '/media/hero.jpg');
+
+  // A broken file gives the defaults instead of throwing.
+  files.set('config/settings_data.json', '{ nope');
+  files.set('templates/index.json', '{ nope');
+  assert.deepEqual(themePreview(files), { ...PREVIEW_DEFAULTS, brand: '#0f3b4c', accent: '#ff7a59' });
 });

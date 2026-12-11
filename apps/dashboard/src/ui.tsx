@@ -1,5 +1,5 @@
 /** Shared UI: icons, buttons, fields, overlays, toasts, a tiny router and data hooks. Classes come from app.css. */
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ICONS } from './icon-paths.ts';
 
@@ -372,13 +372,14 @@ export function Router({ children }: { children: ReactNode }) {
   return <RouteCtx.Provider value={{ path, go }}>{children}</RouteCtx.Provider>;
 }
 export const useRoute = () => useContext(RouteCtx);
-export function Link({ to, children, cls, title, onClick }: { to: string; children: ReactNode; cls?: string; title?: string; onClick?: () => void }) {
+export function Link({ to, children, cls, title, style, onClick }: { to: string; children: ReactNode; cls?: string; title?: string; style?: CSSProperties; onClick?: () => void }) {
   const { go } = useRoute();
   return (
     <a
       href={to}
       className={cls}
       title={title}
+      style={style}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();

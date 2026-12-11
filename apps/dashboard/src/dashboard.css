@@ -84,3 +84,6 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 
 /* Makana HQ overview: bars in the HQ colour, as in the mockup. */
 .hbar .bar.hq { background: var(--hq); }
+
+/* Websites cards (#16): the hero's own image fills the mockup's mini-site the way its placeholder art does. */
+.mini-site .hero img.scene { position: absolute; inset: 0; object-fit: cover; }
