@@ -2,6 +2,7 @@ locals {
   common_env = {
     MAKANA_ENV           = "prod"
     GOOGLE_CLOUD_PROJECT = var.project_id
+    REGION               = var.region
     CONTENT_BUCKET       = google_storage_bucket.content.name
     SITES_BUCKET         = google_storage_bucket.sites.name
     DASHBOARD_URL        = local.dashboard_url

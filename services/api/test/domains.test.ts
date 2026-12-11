@@ -268,6 +268,16 @@ test('primary, removal, the records email, HQ’s domain list and who can change
   const retry = await call('POST', '/v1/hq/domains/check', staff, { accountId: acctId, siteId, host: 'konanightdives.com' });
   assert.equal(retry.status, 200, JSON.stringify(retry.json));
 
+  // Domains & services: locally the Cloud Run numbers are sample numbers, and say so.
+  const svc = await call('GET', '/v1/hq/services', staff);
+  assert.equal(svc.status, 200);
+  assert.equal(svc.json.sample, true);
+  assert.equal(svc.json.certs, 'local');
+  assert.deepEqual(svc.json.services.slice(0, 3).map((x: { n: string; health: string }) => [x.n, x.health]), [['api', 'Healthy'], ['auth', 'Healthy'], ['edge', 'Healthy']]);
+  const certRow = svc.json.services.find((x: { n: string }) => x.n === 'domain-certs');
+  assert.match(certRow.inst, /^\d+ certs? · simulated$/);
+  assert.equal((await call('GET', '/v1/hq/services', owner)).status, 403, 'staff only');
+
   const captain = await token('captain@kona.example');
   await p.db.set(P.member(acctId, (await userForEmail(p, 'captain@kona.example')).id), { uid: (await userForEmail(p, 'captain@kona.example')).id, email: 'captain@kona.example', name: 'Captain', role: 'captain', status: 'active', createdAt: new Date().toISOString() });
   const denied = await call('POST', `${A}/sites/${siteId}/domains`, captain, { host: 'another.com' });

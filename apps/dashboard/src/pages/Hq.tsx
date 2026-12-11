@@ -480,7 +480,9 @@ interface HqOverviewData {
   byKind: { operator: number; reseller: number; both: number };
   attention: { ic: string; tone: string; title: string; sub: string; href: string }[];
   openRequests: number;
-  services: { n: string; k: string; p95: number; err: number; inst: string; ok: boolean }[];
+  services: HqService[];
+  /** The Cloud Run numbers are sample numbers (local development). */
+  servicesSample: boolean;
 }
 
 /** What each onboarding step asks of a new account, for "Biggest drop: …". */
@@ -574,7 +576,7 @@ export function HqOverview() {
           </section>
           <section className="card">
             <div className="card-h">
-              <h2>Services</h2>
+              <h2>Services {o.servicesSample && <span className="tag" title="There’s no Cloud Monitoring locally, so the Cloud Run numbers are made up.">Sample</span>}</h2>
               <Link to="/hq/infra" cls="btn sm">
                 <span>Details</span>
               </Link>
@@ -588,7 +590,7 @@ export function HqOverview() {
                       {s.n}
                     </b>
                     <span>{s.k}</span>
-                    <span>{s.p95 ? `p95 ${num(s.p95)} ms · ${s.err}% errors` : s.inst}</span>
+                    <span>{s.p95 != null ? `p95 ${latency(s.p95)} · ${s.err ?? 0}% errors` : s.inst}</span>
                   </div>
                 ))}
               </div>
@@ -656,9 +658,211 @@ export function HqOverview() {
   );
 }
 
+/* ---------- domains and services ---------- */
+
+/** One row of `GET /hq/domains` (`domainList` in services/api/src/routes/hq.ts). */
+interface HqDomain {
+  host: string;
+  account: string;
+  accountId: string;
+  site: string;
+  siteId: string;
+  status: 'pending-dns' | 'issuing-certificate' | 'active' | 'error';
+  managed: boolean;
+  primary: boolean;
+  problem: string | null;
+  addedAt: string | null;
+  checkedAt: string | null;
+  liveAt: string | null;
+  certExpiresAt: string | null;
+}
+/** One row of `GET /hq/services`. p95 and err are null where nothing is measured. */
+interface HqService {
+  n: string;
+  k: string;
+  p95: number | null;
+  err: number | null;
+  inst: string;
+  health: 'Healthy' | 'Degraded' | 'Unknown' | 'Configured' | 'Not set up';
+  ok: boolean;
+}
+interface HqServices {
+  sample: boolean;
+  region: string;
+  error: string;
+  certs: 'google' | 'local' | 'missing';
+  services: HqService[];
+}
+
+const latency = (ms: number) => (ms > 5000 ? `${(ms / 1000).toFixed(1)} s` : `${num(ms)} ms`);
+const HEALTH_TONE: Record<HqService['health'], string> = { Healthy: 'ok', Configured: 'ok', Degraded: 'warn', 'Not set up': 'danger', Unknown: 'mute' };
+/** The certificate column, in the mockup's words. A live domain whose records broke keeps its certificate for now. */
+function certWords(d: HqDomain): [string, string, number] {
+  if (d.status === 'active') return ['Active', 'ok', 3];
+  if (d.status === 'issuing-certificate') return ['Provisioning', 'warn', 2];
+  if (d.status === 'error') return d.liveAt ? [`Problem: ${d.problem ?? 'records stopped pointing at Makana'}`, 'danger', 0] : [`Failed: ${d.problem ?? 'Google couldn’t issue the certificate'}`, 'danger', 0];
+  return ['Waiting on DNS', 'warn', 1];
+}
+
+/** "How requests flow": Makana's real path for each kind of request (infra/terraform), drawn as the mockup's chips. */
+const FLOWS: [string, string[]][] = [
+  ['Guest opens a hosted site', ['Browser', 'Global HTTPS load balancer', 'Cloud CDN', 'Cloud Run · edge', 'Cloud Storage · published HTML']],
+  ['Guest checks dates and books', ['Makana web components', 'API Gateway', 'Cloud Run · api, availability and checkout', 'Firestore']],
+  ['Payment completes', ['Stripe', 'API Gateway', 'Cloud Run · api, webhooks', 'SendGrid and Twilio · confirmations']],
+  ['Reminders and daily summaries', ['Cloud Scheduler · every 5 minutes', 'Cloud Run · api, jobs', 'SendGrid and Twilio']],
+  ['Staff use the dashboard', ['Dashboard · static, Cloud Storage', 'API Gateway', 'Cloud Run · auth', 'SendGrid · 6-digit email code', 'API Gateway', 'Cloud Run · api']]
+];
+const Flow = ({ items }: { items: string[] }) => (
+  <div className="row tight" style={{ flexWrap: 'wrap' }}>
+    {items.map((x, i) => (
+      <span key={i} style={{ display: 'contents' }}>
+        {i > 0 && <Icon n="chevr" cls="sm" />}
+        <span className="chip" style={{ height: 30 }}>
+          {x}
+        </span>
+      </span>
+    ))}
+  </div>
+);
+
+/** Makana staff: customer domains and their certificates, and how Makana's services are doing. A port of the mockup's `#hq-infra`. */
+export function HqInfra() {
+  const { me } = useMe();
+  const domains = useLoad((s) => get<HqDomain[]>('/hq/domains', s), []);
+  const svc = useLoad((s) => get<HqServices>('/hq/services', s), []);
+  const run = useAction();
+  const toast = useToast();
+  const [busy, setBusy] = useState('');
+  if (!me.user.staff) return <p className="muted">Only Makana staff can open HQ.</p>;
+  // Custom domains only: free *.makana.marketing addresses share one wildcard certificate.
+  const custom = (domains.data ?? []).filter((d) => !d.managed).sort((a, b) => a.account.localeCompare(b.account) || a.host.localeCompare(b.host));
+  const issued = custom.filter((d) => d.certExpiresAt).length;
+  const retry = async (d: HqDomain) => {
+    setBusy(d.host);
+    const got = await run(() => api<HqDomain>('POST', '/hq/domains/check', { accountId: d.accountId, siteId: d.siteId, host: d.host }));
+    setBusy('');
+    if (got) {
+      toast(`${d.host}: ${certWords({ ...d, ...got })[0]}`);
+      domains.reload();
+      svc.reload();
+    }
+  };
+  const s = svc.data;
+  return (
+    <>
+      <Crumbs items={[[null, 'Domains & services']]} />
+      <PageHead title="Domains & services" sub="Customer domains and certificates, plus the Google Cloud services behind every booking.">
+        <Btn icon="out" disabled title="A public status page at status.makanamarketing.com is planned">
+          Status page <span className="tag">Planned</span>
+        </Btn>
+      </PageHead>
+      <div className="stack">
+        <section className="card">
+          <div className="card-h">
+            <h2>Custom domains</h2>
+            <span className="muted" style={{ fontSize: 13 }}>
+              {plural(issued, 'certificate')} · {s?.certs === 'local' ? 'simulated locally' : s?.certs === 'missing' ? 'Certificate Manager not set up' : 'Certificate Manager map'}
+            </span>
+          </div>
+          <div className="card-b flush">
+            {domains.error ? (
+              <div className="card-b">
+                <ErrorBox error={domains.error} retry={domains.reload} />
+              </div>
+            ) : !domains.data ? (
+              <Loading />
+            ) : (
+              <Table<HqDomain>
+                id="hq-domains"
+                rows={custom}
+                empty={
+                  <Empty icon="globe" title="No custom domains yet">
+                    Domains businesses connect in Websites → Domains & SSL show up here with their certificates.
+                  </Empty>
+                }
+                cols={[
+                  { l: 'Domain', f: (d) => <b>{d.host}</b>, s: (d) => d.host },
+                  { l: 'Account', k: 'account' },
+                  { l: 'Certificate', f: (d) => <Pill tone={certWords(d)[1]}>{certWords(d)[0]}</Pill>, s: (d) => certWords(d)[2] },
+                  { l: 'Expires', f: (d) => (d.certExpiresAt ? longDate(d.certExpiresAt) : '—'), s: (d) => d.certExpiresAt ?? '', dt: true },
+                  {
+                    l: '',
+                    r: true,
+                    f: (d) =>
+                      d.status === 'active' ? null : (
+                        <Btn size="sm" icon="refresh" busy={busy === d.host} disabled={!!busy} title={`Check ${d.host}’s records now${d.status === 'error' && !d.liveAt ? ' and ask Google for a new certificate' : ''}`} onClick={() => retry(d)}>
+                          Retry
+                        </Btn>
+                      )
+                  }
+                ]}
+              />
+            )}
+          </div>
+        </section>
+        <section className="card">
+          <div className="card-h">
+            <h2>Services {s?.sample && <span className="tag">Sample</span>}</h2>
+            <span className="muted" style={{ fontSize: 13 }}>
+              {s?.sample ? 'Sample numbers · no Cloud Monitoring locally' : `${s?.region ? `${s.region} · ` : ''}last 1 hour`}
+            </span>
+          </div>
+          <div className="card-b flush">
+            {svc.error ? (
+              <div className="card-b">
+                <ErrorBox error={svc.error} retry={svc.reload} />
+              </div>
+            ) : !s ? (
+              <Loading />
+            ) : (
+              <>
+                {s.error && (
+                  <div className="card-b">
+                    <Callout tone="warn" icon="alert">
+                      Couldn’t read Cloud Monitoring: {s.error}
+                    </Callout>
+                  </div>
+                )}
+                <Table<HqService>
+                  id="hq-services"
+                  rows={s.services}
+                  sortable={false}
+                  cols={[
+                    { l: 'Service', f: (x) => <Two a={x.n} b={x.k} /> },
+                    { l: 'Latency p95', r: true, f: (x) => (x.p95 != null ? latency(x.p95) : '—') },
+                    { l: 'Errors', r: true, f: (x) => (x.err != null ? `${x.err}%` : '—') },
+                    { l: 'Instances', r: true, f: (x) => x.inst },
+                    { l: 'Health', f: (x) => <Pill tone={HEALTH_TONE[x.health]}>{x.health}</Pill> }
+                  ]}
+                />
+              </>
+            )}
+          </div>
+        </section>
+        <section className="card">
+          <div className="card-h">
+            <h2>How requests flow</h2>
+          </div>
+          <div className="card-b">
+            <div className="stack">
+              {FLOWS.map(([title, items]) => (
+                <div key={title}>
+                  <b style={{ fontWeight: 600 }}>{title}</b>
+                  <div style={{ marginTop: 6 }}>
+                    <Flow items={items} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
 /** HQ pages that aren't built yet, each with its own issue. The API for them already exists. */
 const HQ_PLANNED: Record<string, [title: string, sub: string, icon: string, issue: number]> = {
-  '/hq/infra': ['Domains & services', 'Custom domains, certificates and the health of Makana’s services.', 'server', 12],
   '/hq/support': ['Support', 'Tickets from businesses on Makana.', 'buoy', 13],
   '/hq/plans': ['Plans & fees', 'Makana’s plans, booking fees and coupons.', 'wallet', 14],
   '/hq/audit': ['Audit log', 'What Makana staff did, and when.', 'history', 15]

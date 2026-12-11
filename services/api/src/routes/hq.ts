@@ -23,7 +23,7 @@ import {
   type SupportTicket,
   type User
 } from '@makana/core';
-import type { Platform } from '@makana/platform';
+import type { Platform, ServiceStats } from '@makana/platform';
 import { P, body, badRequest, conflict, forbidden, notFound, type Env } from '../lib.ts';
 import { addMember } from './account.ts';
 import { provisionAccount } from '../provision.ts';
@@ -33,7 +33,6 @@ import type { ThemeStore } from '../theme-store.ts';
 import { plansOf } from './settings.ts';
 import { dueWords, ensureConnected, onboardingUrls } from '../connect.ts';
 import { billingOf, changePlan, FIRST_MONTH_FREE, monthlyRevenue, setCoupon, startPlan, TRIAL_DAYS } from '../billing.ts';
-import { metrics } from '../metrics.ts';
 
 const NewAccount = z.object({
   name: z.string().trim().min(1).max(120),
@@ -145,6 +144,20 @@ export async function checkRequest(r: Pick<AccessRequest, 'website' | 'email' | 
   return { website, email: !!site && (domain === site || site.endsWith(`.${domain}`) || domain.endsWith(`.${site}`)), business: false, phone: /^\+?[\d\s().-]{10,}$/.test(r.phone) };
 }
 
+/** Makana's Cloud Run services: `makana-<name>` in infra/terraform/run.tf. */
+const CLOUD_RUN = ['api', 'auth', 'edge'];
+
+/** One row of HQ's Services table (`GET /hq/services`). p95 and err are null where nothing is measured. */
+interface HqService {
+  n: string;
+  k: string;
+  p95: number | null;
+  err: number | null;
+  inst: string;
+  health: 'Healthy' | 'Degraded' | 'Unknown' | 'Configured' | 'Not set up';
+  ok: boolean;
+}
+
 export function hqRoutes(p: Platform, store: ThemeStore) {
   const r = new Hono<Env>();
   r.use('*', async (c, next) => {
@@ -228,6 +241,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
 
   r.get('/hq/overview', async (c) => {
     const [stats, requests, tickets, domains, plans] = await Promise.all([accountStats(), p.db.list<AccessRequest>(P.requests()), p.db.list<SupportTicket>(P.tickets()), domainList(), plansOf(p)]);
+    const svc = await services(domains);
     const today = dayIn('Pacific/Honolulu');
     const weeks = Array.from({ length: 12 }, (_, i) => {
       const start = addDays(today, -7 * (11 - i) - 6);
@@ -269,11 +283,15 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
         ...stats.filter((a) => a.billing === 'paused').map((a) => ({ ic: 'wallet', tone: 'warn', title: `Trial ended without a card · ${a.name}`, sub: 'Plan paused', href: `/hq/accounts?open=${a.id}` })),
         ...stats.filter((a) => a.stripe === 'Restricted').map((a) => ({ ic: 'card', tone: 'danger', title: `Stripe restricted · ${a.name}`, sub: ['Payouts paused', a.stripeDue.length ? `needs ${a.stripeDue.join(', ')}` : ''].filter(Boolean).join(' · '), href: `/hq/accounts?open=${a.id}` })),
         ...domains.filter((d) => d.status === 'error').map((d) => ({ ic: 'lock', tone: 'danger', title: `${d.liveAt ? 'Domain problem' : 'Certificate failed'} · ${d.host}`, sub: d.problem || d.account, href: '/hq/infra' })),
+        // Sample numbers never raise an attention item.
+        ...(svc.sample ? [] : svc.services.filter((x) => x.health === 'Degraded').map((x) => ({ ic: 'server', tone: 'warn', title: `${x.n} error rate ${x.err}%`, sub: `${x.k} · last 1 hour`, href: '/hq/infra' }))),
+        ...(svc.error ? [{ ic: 'server', tone: 'warn', title: 'Service health unknown', sub: svc.error, href: '/hq/infra' }] : []),
         ...(open.length ? [{ ic: 'inbox', tone: 'info', title: `${open.length} access request${open.length === 1 ? '' : 's'} waiting`, sub: `Oldest: ${ageText(open.map((x) => x.createdAt).sort()[0])}`, href: '/hq/requests' }] : []),
         ...tickets.filter((t) => t.status === 'open' && (t.priority === 'high' || t.priority === 'urgent')).map((t) => ({ ic: 'buoy', tone: 'warn', title: `${t.id} · ${t.subject}`, sub: t.accountName, href: `/hq/support?open=${t.id}` }))
       ],
       openRequests: open.length,
-      services: services()
+      services: svc.services,
+      servicesSample: svc.sample
     });
   });
 
@@ -439,17 +457,47 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
           });
     return out;
   }
-  function services() {
-    const m = metrics.summary();
-    const cfg = (ok: boolean, label: string) => ({ ok, label });
-    return [
-      { n: 'api', k: 'Cloud Run', p95: m.p95, err: m.errorRate, inst: m.count ? `${m.count} requests` : '—', ok: m.errorRate < 1 },
-      { n: 'database', k: p.config.env === 'prod' ? 'Firestore' : 'Local file store', p95: 0, err: 0, inst: '—', ok: true },
-      { n: 'email', k: 'SendGrid', ...cfg(p.config.env !== 'prod' || !!process.env.SENDGRID_API_KEY, ''), p95: 0, err: 0, inst: p.config.env === 'prod' ? (process.env.SENDGRID_API_KEY ? 'configured' : 'not configured') : 'console (local)' },
-      { n: 'texts', k: 'Twilio', ok: p.config.env !== 'prod' || !!process.env.TWILIO_ACCOUNT_SID, p95: 0, err: 0, inst: p.config.env === 'prod' ? (process.env.TWILIO_ACCOUNT_SID ? 'configured' : 'not configured') : 'console (local)' },
-      { n: 'payments', k: 'Stripe', ok: p.payments.kind === 'fake' || !!process.env.STRIPE_SECRET_KEY, p95: 0, err: 0, inst: p.payments.kind === 'fake' ? 'test cards (local)' : 'live' },
-      { n: 'domain-certs', k: 'Certificate Manager', ok: p.certs.kind !== 'missing', p95: 0, err: 0, inst: p.certs.kind === 'local' ? 'simulated (local)' : p.certs.kind === 'missing' ? 'not configured' : 'certificate map' }
+  /**
+   * Makana's services for HQ: the Cloud Run services with latency, errors and instances over the last hour from
+   * Cloud Monitoring (sample numbers locally, `sample: true`), then what the API depends on, which is only checked for
+   * being set up. `domains` is `domainList()`, for the certificate count.
+   */
+  async function services(domains: Awaited<ReturnType<typeof domainList>>) {
+    let stats: ServiceStats[] | null = null;
+    let error = '';
+    try {
+      stats = await p.monitoring.services(CLOUD_RUN.map((n) => `makana-${n}`));
+    } catch (e) {
+      error = (e as Error).message;
+    }
+    const prod = p.config.env === 'prod';
+    const set = (ok: boolean, inst: string) => ({ p95: null, err: null, inst, health: ok ? ('Configured' as const) : ('Not set up' as const), ok });
+    const certs = domains.filter((d) => !d.managed && d.certExpiresAt).length;
+    const rows: HqService[] = [
+      ...CLOUD_RUN.map((n, i): HqService => {
+        const s = stats?.[i];
+        if (!s) return { n, k: 'Cloud Run', p95: null, err: null, inst: '—', health: 'Unknown', ok: false };
+        // Two decimals, as 0.04%: under 1% is the normal range and the difference matters there.
+        const err = s.requests ? Math.round((s.errors / s.requests) * 10_000) / 100 : null;
+        return { n, k: 'Cloud Run', p95: s.p95Ms, err, inst: s.instances == null ? '—' : String(s.instances), health: (err ?? 0) >= 1 ? 'Degraded' : 'Healthy', ok: (err ?? 0) < 1 };
+      }),
+      { n: 'database', k: prod ? 'Firestore' : 'Local file store', ...set(true, prod ? '—' : 'in memory · .data (local)') },
+      { n: 'email', k: 'SendGrid', ...set(!prod || !!process.env.SENDGRID_API_KEY, prod ? (process.env.SENDGRID_API_KEY ? 'configured' : 'not configured') : 'console (local)') },
+      { n: 'texts', k: 'Twilio', ...set(!prod || !!process.env.TWILIO_ACCOUNT_SID, prod ? (process.env.TWILIO_ACCOUNT_SID ? 'configured' : 'not configured') : 'console (local)') },
+      { n: 'payments', k: 'Stripe', ...set(p.payments.kind === 'fake' || !!process.env.STRIPE_SECRET_KEY, p.payments.kind === 'fake' ? 'test cards (local)' : process.env.STRIPE_SECRET_KEY ? 'configured' : 'not configured') },
+      { n: 'domain-certs', k: 'Certificate Manager', ...set(p.certs.kind !== 'missing', p.certs.kind === 'missing' ? 'not configured' : `${certs} cert${certs === 1 ? '' : 's'}${p.certs.kind === 'local' ? ' · simulated' : ''}`) }
     ];
+    return {
+      /** True when the Cloud Run numbers are made up (no Cloud Monitoring locally). */
+      sample: p.monitoring.sample,
+      /** Where the Cloud Run services run (REGION, set by Terraform); empty locally. */
+      region: process.env.REGION ?? '',
+      /** Why Cloud Monitoring couldn't be read, when it couldn't. */
+      error,
+      /** Where custom domains' certificates come from: Certificate Manager, simulated locally, or not set up. */
+      certs: p.certs.kind,
+      services: rows
+    };
   }
   r.get('/hq/domains', async (c) => c.json(await domainList()));
   // Retry: check the records now and, if the certificate failed, ask Google for a new one.
@@ -459,7 +507,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     await hqAudit(p, me(c), `Re-checked domain ${b.host}`);
     return c.json(site.domains.find((d) => d.host === b.host.toLowerCase()));
   });
-  r.get('/hq/services', (c) => c.json(services()));
+  r.get('/hq/services', async (c) => c.json(await services(await domainList())));
 
   /* ---------- support ---------- */
 
