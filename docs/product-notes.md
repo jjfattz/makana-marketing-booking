@@ -39,7 +39,7 @@ Recommendation: build the super admin area into the same dashboard as a separate
 - Staff switch between HQ and any customer account from the workspace menu. Customers never see HQ.
 - Gate it with a `platform_admin` custom claim, and check that claim in the API too (separate API Gateway routes for `/platform/*`). Hiding the menu is not security.
 - Staff sign in with Google Workspace SSO and MFA, not the customer email-code flow.
-- **Support mode** opens a customer's account as they see it. It is read-only by default, shows a banner, and writes start/stop and every change to both the platform audit log and the customer's audit log.
+- **Support mode** opens a customer's account as they see it. It is meant to be read-only by default, show a banner, and write start/stop and every change to both the platform audit log and the customer's audit log. Built so far (#13): the banner, sessions (start in both logs, end with its length in the platform log, shown live on HQ's Support page). Still planned (#40): read-only by default, a reason before any change, and each change in the customer's log; today support mode has Admin access.
 - One codebase and one design system means every customer screen is automatically available to support.
 
 ## New account workflow

@@ -28,6 +28,7 @@ import { audit, fill, settingsOf, templateVars, todayFor } from '../booking.ts';
 import { attempt, health, type Delivery } from '../webhooks.ts';
 import { applyConnected, feeRules, onboardingLink, plansOf } from '../connect.ts';
 import { localDay } from './sell.ts';
+import { createTicket, memberLabel, ownerEmail } from '../support.ts';
 
 export { DEFAULT_PLANS, plansOf } from '../connect.ts';
 /** Stripe's US card pricing, for payout estimates. */
@@ -342,24 +343,19 @@ export function settingsRoutes(p: Platform) {
     const s = await settingsOf(p, acct.id);
     s.closeRequestedAt = nowIso();
     await p.db.set(P.settings(acct.id), s);
-    const n = (await p.db.get<{ next: number }>(P.hqCounter('tickets')))?.next ?? 2300;
-    await p.db.set(P.hqCounter('tickets'), { next: n + 1 });
-    const id = `S-${n}`;
-    await p.db.set(P.ticket(id), { id, number: n, subject: `Close account request${b.export ? ' · export requested' : ''}`, accountId: acct.id, accountName: acct.name, priority: 'high', status: 'open', assignee: '', messages: [{ by: who(c).name, text: 'Please close our account.', at: nowIso(), internal: false }], createdAt: nowIso(), updatedAt: nowIso() });
+    const m = c.get('member');
+    const t = await createTicket(p, { account: acct, subject: `Close account request${b.export ? ' · export requested' : ''}`, priority: 'high', email: m.email || (await ownerEmail(p, acct)), first: { by: memberLabel(m), text: 'Please close our account.', staff: false } });
     await audit(p, acct.id, who(c), 'Requested account closure');
-    return c.json({ ok: true, ticket: id });
+    return c.json({ ok: true, ticket: t.id });
   });
 
   /** Help & support form in the dashboard: opens a ticket for Makana staff. */
   r.post('/help', async (c) => {
     const acct = c.get('account');
     const b = await body(c, z.object({ subject: z.string().trim().min(1).max(200), message: z.string().trim().min(1).max(5000) }));
-    const n = (await p.db.get<{ next: number }>(P.hqCounter('tickets')))?.next ?? 2300;
-    await p.db.set(P.hqCounter('tickets'), { next: n + 1 });
-    const id = `S-${n}`;
-    const at = nowIso();
-    await p.db.set(P.ticket(id), { id, number: n, subject: b.subject, accountId: acct.id, accountName: acct.name, priority: 'normal', status: 'open', assignee: '', messages: [{ by: who(c).name, text: b.message, at, internal: false }], createdAt: at, updatedAt: at });
-    return c.json({ ok: true, ticket: id });
+    const m = c.get('member');
+    const t = await createTicket(p, { account: acct, subject: b.subject, email: m.email || (await ownerEmail(p, acct)), first: { by: memberLabel(m), text: b.message, staff: false } });
+    return c.json({ ok: true, ticket: t.id });
   });
 
   /* ---------- audit log ---------- */

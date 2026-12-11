@@ -30,6 +30,7 @@ import {
   type Partner,
   type PlanBilling,
   type Site,
+  type SupportSession,
   type SupportTicket,
   type Tour
 } from '@makana/core';
@@ -925,13 +926,19 @@ const TICKETS: [number, string, string, SupportTicket['priority'], SupportTicket
 ];
 for (const [n, subject, acctName, priority, status, assignee, m, text] of TICKETS) {
   const id = `S-${n}`;
-  const replies = assignee ? [{ by: assignee, text: 'Thanks for reaching out! Looking now. I’ve opened your account in read-only support mode.', at: ago(m - 15), internal: false }] : [];
-  await p.db.set(P.ticket(id), { id, number: n, subject, accountId: otherIds[acctName] ?? '', accountName: acctName, priority, status, assignee, messages: [{ by: `${acctName.split(' ')[0]} (owner)`, text, at: ago(m), internal: false }, ...replies, ...(n === 2291 ? [{ by: 'Jordan Reyes', text: 'Checked Stripe: verification document expired. Sent a new onboarding link.', at: ago(m - 30), internal: true }] : [])], createdAt: ago(m), updatedAt: ago(Math.max(1, m - 15)) } satisfies SupportTicket);
+  const [, , , , ownerName, email] = OTHERS.find((o) => o[0] === acctName)!;
+  const replies = assignee ? [{ by: assignee, text: 'Thanks for reaching out! Looking now. I’ve opened your account in support mode.', at: ago(m - 15), internal: false, staff: true }] : [];
+  const note = n === 2291 ? [{ by: 'Jordan Reyes', text: 'Checked Stripe: verification document expired. Sent a new onboarding link.', at: ago(m - 30), internal: true, staff: true }] : [];
+  await p.db.set(P.ticket(id), { id, number: n, subject, accountId: otherIds[acctName] ?? '', accountName: acctName, priority, status, assignee, email, messages: [{ by: `${ownerName} (owner)`, text, at: ago(m), internal: false, staff: false }, ...replies, ...note], createdAt: ago(m), updatedAt: ago(Math.max(1, m - 15)) } satisfies SupportTicket);
 }
+// HQ's Support page: Alana is in Kona Reef Co.'s dashboard. Sessions end after 30 idle minutes, so this one shows
+// for half an hour after seeding (then it's ended and logged like any other).
+const alana = await userForEmail(p, 'alana@makana.example');
+await p.db.set(P.supportSession(alana.id), { uid: alana.id, who: 'Alana Cruz', accountId: otherIds['Kona Reef Co.']!, accountName: 'Kona Reef Co.', startedAt: ago(8), lastSeenAt: ago(0) } satisfies SupportSession);
 await p.db.set(P.hqCounter('tickets'), { next: 2292 });
 const HQ_AUDIT: [string, string, number][] = [
   ['Jordan Reyes', 'Approved Kauai Sea Caves Charters · plan Starter', 4100],
-  ['Jordan Reyes', 'Support mode · Kai Ocean Adventures · 12 min · read-only', 1440],
+  ['Jordan Reyes', 'Support mode · Kai Ocean Adventures · 12 min · ended', 1440],
   ['Alana Cruz', 'Support mode · Kona Reef Co. · started', 8],
   ['System', 'Certificate issued · kaioceanhawaii.com', 2900],
   ['Jordan Reyes', 'Changed plan · Ohana Luau Partners growth → pro', 9000],

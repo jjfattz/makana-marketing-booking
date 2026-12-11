@@ -30,6 +30,7 @@ import { provisionAccount } from '../provision.ts';
 import { createSite } from '../sites.ts';
 import { checkDomain } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
+import { activeSessions, createTicket, endSession, hqAudit, ownerEmail, startSession } from '../support.ts';
 import { plansOf } from './settings.ts';
 import { dueWords, ensureConnected, onboardingUrls } from '../connect.ts';
 import { billingOf, changePlan, FIRST_MONTH_FREE, monthlyRevenue, setCoupon, startPlan, TRIAL_DAYS } from '../billing.ts';
@@ -119,10 +120,6 @@ export async function createAccount(p: Platform, store: ThemeStore | null, b: z.
   return { account, steps };
 }
 
-export async function hqAudit(p: Platform, who: string, what: string) {
-  const id = `${Date.now().toString(36)}${newId(6)}`;
-  await p.db.set(P.hqAudit(id), { id, who, uid: '', what, ip: '', at: nowIso() });
-}
 
 /** Light checks on an access request. Website and email checks run for real; the registry check is left to staff. */
 export async function checkRequest(r: Pick<AccessRequest, 'website' | 'email' | 'phone'>) {
@@ -420,14 +417,11 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     await hqAudit(p, me(c), `Sent Stripe onboarding link · ${a.name}`);
     return c.json({ url, to: owner.email, stripeAccount: stripe });
   });
-  /** Logs a support session; the dashboard calls this when staff open an account they're not on. */
+  /** Starts a support session (logged in the business's audit log and HQ's); the Accounts drawer calls this before opening the account. */
   r.post('/hq/accounts/:id/support', async (c) => {
     const a = await p.db.get<Account>(P.account(c.req.param('id')));
     if (!a) throw notFound('Account not found');
-    const id = `${Date.now().toString(36)}${newId(6)}`;
-    await p.db.set(P.audit(a.id, id), { id, who: `${me(c)} (Makana support)`, uid: c.get('user').id, what: 'Viewed account in support mode', ip: '', at: nowIso() } satisfies AuditEntry);
-    await hqAudit(p, me(c), `Support mode · ${a.name} · started`);
-    return c.json({ ok: true });
+    return c.json(await startSession(p, c.get('user'), a));
   });
 
   /* ---------- domains and services ---------- */
@@ -512,21 +506,23 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
   /* ---------- support ---------- */
 
   r.get('/hq/tickets', async (c) => c.json((await p.db.list<SupportTicket>(P.tickets())).sort((x, y) => y.number - x.number)));
+  /** Makana staff, for the assignee menus. */
+  r.get('/hq/staff', async (c) => {
+    const users = await p.db.list<User>('users', { where: [['staff', '==', true]] });
+    return c.json(users.map((u) => ({ id: u.id, name: u.name || u.email, email: u.email })).sort((x, y) => x.name.localeCompare(y.name)));
+  });
   r.post('/hq/tickets', async (c) => {
-    const b = await body(c, z.object({ accountId: z.string(), subject: z.string().trim().min(1).max(200), priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'), assignee: z.string().max(120).default(''), details: z.string().max(10000).default(''), email: z.boolean().default(true) }));
+    const b = await body(c, z.object({ accountId: z.string(), subject: z.string().trim().min(1).max(200), priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'), assignee: z.string().max(120).default(''), details: z.string().trim().max(10000).default(''), email: z.boolean().default(true) }));
     const a = await p.db.get<Account>(P.account(b.accountId));
     if (!a) throw notFound('Account not found');
-    const n = (await p.db.transaction(async (tx) => {
-      const cur = await tx.get<{ next: number }>(P.hqCounter('tickets'));
-      const v = cur?.next ?? 2300;
-      tx.set(P.hqCounter('tickets'), { next: v + 1 });
-      return v;
-    })) as number;
-    const at = nowIso();
-    const t: SupportTicket = { id: `S-${n}`, number: n, subject: b.subject, accountId: a.id, accountName: a.name, priority: b.priority, status: 'open', assignee: b.assignee, messages: b.details ? [{ by: me(c), text: b.details, at, internal: false }] : [], createdAt: at, updatedAt: at };
-    await p.db.set(P.ticket(t.id), t);
-    if (b.email && a.contactEmail) await p.mailer.send({ to: a.contactEmail, subject: `[${t.id}] ${t.subject}`, text: b.details || t.subject, category: 'support' }).catch(() => undefined);
-    return c.json(t, 201);
+    const to = await ownerEmail(p, a);
+    const t = await createTicket(p, { account: a, subject: b.subject, priority: b.priority, assignee: b.assignee, email: to, first: b.details ? { by: me(c), text: b.details, staff: true } : undefined });
+    let emailed = '';
+    if (b.email && to) {
+      await p.mailer.send({ to, subject: `[${t.id}] ${t.subject}`, text: `${b.details || t.subject}\n\n${me(c)}, Makana support`, category: 'support' }).then(() => (emailed = to), () => undefined);
+    }
+    await hqAudit(p, me(c), `Opened ticket ${t.id} · ${a.name}`);
+    return c.json({ ...t, emailed }, 201);
   });
   r.patch('/hq/tickets/:id', async (c) => {
     const b = await body(c, z.object({ status: z.enum(['open', 'waiting', 'solved']).optional(), assignee: z.string().max(120).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional() }));
@@ -536,20 +532,31 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     await p.db.set(P.ticket(t.id), next);
     return c.json(next);
   });
+  /** A reply, emailed to the ticket's address, or an internal note when the text starts with /note. */
   r.post('/hq/tickets/:id/reply', async (c) => {
     const b = await body(c, z.object({ text: z.string().trim().min(1).max(10000) }));
     const t = await p.db.get<SupportTicket>(P.ticket(c.req.param('id')));
     if (!t) throw notFound('Ticket not found');
-    const internal = b.text.startsWith('/note');
-    const text = internal ? b.text.replace(/^\/note\s*/, '') : b.text;
+    const internal = /^\/note\b/i.test(b.text);
+    const text = internal ? b.text.replace(/^\/note\s*/i, '') : b.text;
+    if (!text) throw badRequest('Write the note after /note');
     const at = nowIso();
-    const next: SupportTicket = { ...t, messages: [...t.messages, { by: me(c), text, at, internal }], status: internal ? t.status : 'waiting', updatedAt: at };
+    const next: SupportTicket = { ...t, messages: [...t.messages, { by: me(c), text, at, internal, staff: true }], status: internal ? t.status : 'waiting', updatedAt: at };
     await p.db.set(P.ticket(t.id), next);
+    let emailed = '';
     if (!internal) {
       const a = await p.db.get<Account>(P.account(t.accountId));
-      if (a?.contactEmail) await p.mailer.send({ to: a.contactEmail, subject: `Re: [${t.id}] ${t.subject}`, text, category: 'support' }).catch(() => undefined);
+      const to = t.email || (a ? await ownerEmail(p, a) : '');
+      if (to) await p.mailer.send({ to, subject: `Re: [${t.id}] ${t.subject}`, text: `${text}\n\n${me(c)}, Makana support`, category: 'support' }).then(() => (emailed = to), () => undefined);
     }
-    return c.json(next);
+    return c.json({ ...next, emailed });
+  });
+  /** Staff viewing an account they're not on, active in the last 30 minutes. */
+  r.get('/hq/support/sessions', async (c) => c.json(await activeSessions(p)));
+  /** Exit in the support-mode banner. */
+  r.post('/hq/support/end', async (c) => {
+    const s = await endSession(p, c.get('user'));
+    return c.json({ ended: !!s });
   });
 
   /* ---------- plans and the audit log ---------- */

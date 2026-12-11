@@ -3,6 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Context, MiddlewareHandler } from 'hono';
 import { can, type Area, type Role, type Account, type Member, type User, z } from '@makana/core';
 import type { Platform, SessionClaims } from '@makana/platform';
+import { touchSession } from './support.ts';
 
 export class HttpError extends Error {
   status: number;
@@ -110,6 +111,8 @@ export const P = {
   request: (id: string) => `hqRequests/${id}`,
   tickets: () => 'hqTickets',
   ticket: (id: string) => `hqTickets/${id}`,
+  supportSessions: () => 'hqSupportSessions',
+  supportSession: (uid: string) => `hqSupportSessions/${uid}`,
   plans: () => 'hqPlans',
   plan: (id: string) => `hqPlans/${id}`,
   coupons: () => 'hqCoupons',
@@ -197,7 +200,11 @@ export function withAccount(p: Platform): MiddlewareHandler<Env> {
       if (key.accountId !== a) throw forbidden('This API key belongs to another account');
       m = { uid: user.id, email: '', name: user.name, role: KEY_ROLE[key.scope], status: 'active', createdAt: user.createdAt };
     }
-    if (!m && user.staff) m = { uid: user.id, email: user.email, name: user.name, role: 'admin', status: 'active', createdAt: account.createdAt };
+    if (!m && user.staff) {
+      // Support mode: staff act as an Admin (read-only by default is planned), and the session is tracked and logged.
+      m = { uid: user.id, email: user.email, name: user.name, role: 'admin', status: 'active', createdAt: account.createdAt };
+      await touchSession(p, user, account as Account);
+    }
     if (!m) throw forbidden();
     if (account.status === 'suspended' && !user.staff) throw forbidden('This account is suspended. Contact Makana support.');
     c.set('account', account as Account);

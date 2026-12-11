@@ -671,6 +671,10 @@ export const AccessRequest = z.object({
 });
 export type AccessRequest = z.infer<typeof AccessRequest>;
 
+/**
+ * A support ticket (`hqTickets/S-<n>`), opened by a business through Help & support or by Makana staff in HQ.
+ * Numbers come from `hqCounters/tickets` (`createTicket` in services/api/src/support.ts).
+ */
 export const SupportTicket = z.object({
   id: z.string(),
   number: z.number().int(),
@@ -679,12 +683,30 @@ export const SupportTicket = z.object({
   accountName: z.string().default(''),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
   status: z.enum(['open', 'waiting', 'solved']).default('open'),
+  /** A staff member's name, or '' for unassigned. */
   assignee: z.string().default(''),
-  messages: z.array(z.object({ by: z.string(), text: z.string(), at: isoDate, internal: z.boolean().default(false) })).default([]),
+  /** Where staff replies are emailed: whoever opened it from the dashboard, else the account owner. */
+  email: z.string().default(''),
+  /** `staff` marks Makana's messages; `internal` ones (typed with /note) are never shown or sent to the business. */
+  messages: z.array(z.object({ by: z.string(), text: z.string(), at: isoDate, internal: z.boolean().default(false), staff: z.boolean().default(false) })).default([]),
   createdAt: isoDate,
   updatedAt: isoDate
 });
 export type SupportTicket = z.infer<typeof SupportTicket>;
+
+/**
+ * A staff member viewing an account they're not on (`hqSupportSessions/{uid}`, one per staff member). Started from
+ * HQ or by opening the account, kept alive by their requests to it, ended by Exit or after 30 idle minutes.
+ */
+export const SupportSession = z.object({
+  uid: z.string(),
+  who: z.string(),
+  accountId: z.string(),
+  accountName: z.string(),
+  startedAt: isoDate,
+  lastSeenAt: isoDate
+});
+export type SupportSession = z.infer<typeof SupportSession>;
 
 export const Plan = z.object({
   id: z.string(),
