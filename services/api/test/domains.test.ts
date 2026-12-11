@@ -162,6 +162,8 @@ test('connecting a domain: records, checks, certificate, live', async () => {
   assert.equal(free!.primary, 'konanightdives.com', 'the free address now redirects to the domain');
   const notes = await p.db.list<{ title: string }>(P.notifications(acctId));
   assert.ok(notes.some((n) => n.title === 'konanightdives.com is live'));
+  const hqLog = (await p.db.list<{ who: string; what: string }>(P.hqAudits())).map((x) => `${x.who}: ${x.what}`);
+  assert.ok(hqLog.includes('System: Certificate issued · konanightdives.com'), 'HQ’s audit log records the certificate');
 });
 
 test('the edge serves the domain, redirects to the primary, forces HTTPS and sends HSTS', async () => {
@@ -222,6 +224,7 @@ test('a failed certificate is an error with Google’s reason; Check again asks 
   d = await dom('book.konadives.com');
   assert.equal(d.status, 'error');
   assert.match(d.problem!, /CAA/);
+  assert.ok((await p.db.list<{ who: string; what: string }>(P.hqAudits())).some((x) => x.who === 'System' && /^SSL certificate failed for book\.konadives\.com · CAA/.test(x.what)));
   assert.equal(await p.db.get(P.host('book.konadives.com')), null, 'never live, so never served');
   const alerts = (await p.db.list<{ title: string }>(P.notifications(acctId))).filter((n) => n.title.startsWith('SSL certificate failed'));
   assert.equal(alerts.length, 1);

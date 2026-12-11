@@ -32,7 +32,7 @@ async function call(method: string, path: string, tok: string, body?: unknown) {
   } catch {
     /* html */
   }
-  return { status: res.status, json, text };
+  return { status: res.status, json, text, headers: res.headers };
 }
 const line = (time: string, tickets: Record<string, number>, extra: object = {}) => ({ tourId, date: DAY, time, tickets, ...extra });
 
@@ -319,6 +319,8 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   assert.equal(reviewed.json.checks.phone, true, 'changing the status keeps the checks');
   const marked = await call('PATCH', `/v1/hq/requests/${r.id}`, staff, { checks: { ...r.checks, business: true }, note: 'Found in the registry' });
   assert.deepEqual([marked.json.checks.business, marked.json.checks.phone, marked.json.status, marked.json.note], [true, true, 'review', 'Found in the registry']);
+  const hqLog = async (q = '') => ((await call('GET', `/v1/hq/audit${q}`, staff)).json as any[]).map((x) => x.what);
+  assert.deepEqual((await hqLog()).slice(0, 2).sort(), ['Request · Hanalei Bay Paddle Co. · in review', 'Request · Hanalei Bay Paddle Co. · internal note changed · business checked'], 'HQ’s audit log records what staff changed on a request');
   assert.equal((await call('POST', `${A}/sites`, owner, { name: 'Kai', handle: 'kai-ocean' })).status, 201);
   const before = (await call('GET', '/v1/hq/accounts', staff)).json.length;
   const taken = await call('POST', `/v1/hq/requests/${r.id}/approve`, staff, { plan: 'growth', siteHandle: 'kai-ocean' });
@@ -370,6 +372,20 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   assert.ok(hq.json.gmv > 0 && hq.json.gmvPrev === 0, 'sales from today count in the last 30 days, none in the 30 before');
   assert.equal(hq.json.liveSites, hq.json.newLiveSites, 'every live site here was made today (the new ones are still drafts)');
   assert.equal(hq.json.dnsWaiting, 0);
+
+  // HQ's audit log: search, CSV export, and staff only.
+  const log = await hqLog();
+  assert.ok(log.includes('Approved Hanalei Bay Paddle Co. · plan growth'));
+  assert.ok(log.includes('Asked Hanalei Bay Paddle Co. for more information'));
+  assert.deepEqual(await hqLog('?q=ASKED'), ['Asked Hanalei Bay Paddle Co. for more information'], 'search ignores case');
+  assert.equal((await hqLog('?limit=1')).length, 1);
+  const csv = await call('GET', '/v1/hq/audit?format=csv&q=approved', staff);
+  assert.match(csv.headers.get('content-type')!, /^text\/csv/);
+  const lines = csv.text.trim().split('\n');
+  assert.equal(lines[0], 'When,Who,Action,IP');
+  assert.equal(lines.length, 3, 'the two approvals');
+  assert.match(lines[1], /^"\d{4}-\d\d-\d\dT[^"]+","[^"]+","Approved Hanalei Bay Paddle Co\. · plan starter",""$/);
+  assert.equal((await call('GET', '/v1/hq/audit', owner)).status, 403, 'only staff read HQ’s audit log');
 });
 
 /* ---------- discounts and gift cards ---------- */

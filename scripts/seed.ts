@@ -936,11 +936,11 @@ for (const [n, subject, acctName, priority, status, assignee, m, text] of TICKET
 const alana = await userForEmail(p, 'alana@makana.example');
 await p.db.set(P.supportSession(alana.id), { uid: alana.id, who: 'Alana Cruz', accountId: otherIds['Kona Reef Co.']!, accountName: 'Kona Reef Co.', startedAt: ago(8), lastSeenAt: ago(0) } satisfies SupportSession);
 await p.db.set(P.hqCounter('tickets'), { next: 2292 });
+// The mockup's staff actions from before today. Certificate lines come from connecting the sample domains above.
 const HQ_AUDIT: [string, string, number][] = [
   ['Jordan Reyes', 'Approved Kauai Sea Caves Charters · plan Starter', 4100],
   ['Jordan Reyes', 'Support mode · Kai Ocean Adventures · 12 min · ended', 1440],
   ['Alana Cruz', 'Support mode · Kona Reef Co. · started', 8],
-  ['System', 'Certificate issued · kaioceanhawaii.com', 2900],
   ['Jordan Reyes', 'Changed plan · Ohana Luau Partners growth → pro', 9000],
   ['Alana Cruz', 'Declined request · duplicate of Aloha Concierge', 12000]
 ];

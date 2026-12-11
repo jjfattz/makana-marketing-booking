@@ -12,6 +12,7 @@ import { apexOf, newId, normalizeHost, nowIso, relativeName, type Account, type 
 import type { DnsAnswers, Platform } from '@makana/platform';
 import { P, badRequest, conflict, notFound, type HostRecord } from './lib.ts';
 import { notify } from './booking.ts';
+import { hqAudit } from './support.ts';
 
 const MIN = 6e4;
 const H = 36e5;
@@ -316,6 +317,9 @@ export async function checkDomain(p: Platform, a: string, siteId: string, host: 
   if (before !== after || live) await syncHosts(p, a, siteId, live ? { claim: host } : {});
   const href = `/websites/${siteId}?tab=domains`;
   if (alert) await notify(p, a, { ic: 'lock', tone: alert.tone, kind: 'Websites', title: alert.title, body: alert.body, href, events: ['domain'] }).catch(() => undefined);
+  // HQ's audit log records what happened to certificates, as the System.
+  if (live) await hqAudit(p, 'System', `Certificate issued · ${host}`).catch(() => undefined);
+  else if (alert) await hqAudit(p, 'System', `${alert.title}${patch.problem ? ` · ${patch.problem}` : ''}`).catch(() => undefined);
   // One notice for a domain and its www: the www says nothing when the domain it redirects to is primary.
   const quiet = !d.primary && site.domains.some((x) => x.host !== host && x.token === d.token && x.primary);
   if (live && !quiet) await notify(p, a, { ic: 'globe', tone: 'ok', kind: 'Websites', title: `${host} is live`, body: `${site.name} is now served on ${host} with a Google-managed SSL certificate.`, href }).catch(() => undefined);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Crumbs, useMe } from '../App.tsx';
-import { api, get } from '../api.ts';
+import { api, download, get } from '../api.ts';
 import { Check, Columns, Dl, HBar, Kpi, Sel, Steps, Table, ToggleRow, Two, compact, copyText, firstName, num, plural, rel, signedPct, usd, useQuery, useTick, type Bar } from '../kit.tsx';
 import { Avatar, Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, Link, Loading, Modal, PageHead, Pill, PopMenu, Tabs, ago, money, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 
@@ -1535,52 +1535,90 @@ function CouponModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   );
 }
 
-/** HQ pages that aren't built yet, each with its own issue. The API for them already exists. */
-const HQ_PLANNED: Record<string, [title: string, sub: string, icon: string, issue: number]> = {
-  '/hq/audit': ['Audit log', 'What Makana staff did, and when.', 'history', 15]
-};
+/* ---------- audit log ---------- */
 
-/** An HQ route with no page yet: says so instead of showing another page. */
-export function HqPlanned({ path }: { path: string }) {
-  const p = HQ_PLANNED[path];
-  if (!p) {
-    return (
-      <p className="muted">
-        That page doesn’t exist.{' '}
-        <Link to="/hq/accounts" cls="a-link">
-          Go to Accounts
-        </Link>
-      </p>
-    );
-  }
-  const [title, sub, icon, issue] = p;
+/** One line of `GET /hq/audit`: a staff action, or `System` for certificate events (`services/api/src/domains.ts`). */
+type HqAuditRow = { id: string; who: string; what: string; at: string };
+
+/** Makana staff: every staff action across accounts, searchable, with a CSV export of what the search finds. */
+export function HqAudit() {
+  const { me } = useMe();
+  const toast = useToast();
+  const [q, setQ] = useState('');
+  const [dq, setDq] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setDq(q.trim()), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const search = dq ? `&q=${encodeURIComponent(dq)}` : '';
+  const d = useLoad((s) => get<HqAuditRow[]>(`/hq/audit?limit=500${search}`, s), [dq]);
+  if (!me.user.staff) return <p className="muted">Only Makana staff can open HQ.</p>;
   return (
     <>
-      <Crumbs items={[[null, title]]} />
-      <PageHead title={title} sub={sub} />
+      <Crumbs items={[[null, 'Audit log']]} />
+      <PageHead
+        title="Audit log"
+        sub={
+          <>
+            Every staff action across accounts. Nightly export to BigQuery <span className="tag">Planned</span>
+          </>
+        }
+      >
+        <Btn icon="download" onClick={() => download(`/hq/audit?format=csv${search}`, 'makana-hq-audit-log.csv').catch((e) => toast((e as Error).message, 'alert'))}>
+          Export
+        </Btn>
+      </PageHead>
       <section className="card">
-        <Empty
-          icon={icon}
-          title={
-            <>
-              {title} <span className="tag">Planned</span>
-            </>
-          }
-          action={
-            <div className="row tight" style={{ justifyContent: 'center' }}>
-              <Link to="/hq/accounts" cls="btn">
-                Accounts
-              </Link>
-              <Link to="/hq/requests" cls="btn">
-                Access requests
-              </Link>
-            </div>
-          }
-        >
-          This page isn’t built yet (issue #{issue}). Accounts and Access requests work today.
-        </Empty>
+        <div className="toolbar">
+          <div className="search">
+            <Icon n="search" cls="sm" />
+            <input className="in" value={q} placeholder="Person, action or account" aria-label="Search the audit log" onChange={(e) => setQ(e.target.value)} />
+          </div>
+        </div>
+        {d.error ? (
+          <ErrorBox error={d.error} retry={d.reload} />
+        ) : !d.data ? (
+          <Loading />
+        ) : (
+          <Table<HqAuditRow>
+            id="hq-audit"
+            rows={d.data}
+            sort={[0, 'desc']}
+            empty={
+              <Empty icon="history" title={dq ? 'Nothing matches' : 'Nothing logged yet'}>
+                {dq ? 'Try a name, an account or an action such as “Approved”.' : 'Staff actions show here as they happen.'}
+              </Empty>
+            }
+            cols={[
+              { l: 'When', f: (r) => <span className="nowrap" title={new Date(r.at).toLocaleString('en-US')}>{rel(r.at)}</span>, s: (r) => r.at, dt: true },
+              {
+                l: 'Who',
+                f: (r) => (
+                  <span className="who-cell">
+                    <Avatar name={r.who} cls="sm" />
+                    <b>{r.who}</b>
+                  </span>
+                ),
+                s: (r) => r.who
+              },
+              { l: 'Action', f: (r) => r.what, s: (r) => r.what }
+            ]}
+          />
+        )}
       </section>
     </>
+  );
+}
+
+/** An /hq path with no page. */
+export function HqNotFound() {
+  return (
+    <p className="muted">
+      That page doesn’t exist.{' '}
+      <Link to="/hq/accounts" cls="a-link">
+        Go to Accounts
+      </Link>
+    </p>
   );
 }
 

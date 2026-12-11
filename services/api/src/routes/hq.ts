@@ -16,7 +16,6 @@ import {
   z,
   type Account,
   type AccountSettings,
-  type AuditEntry,
   type Member,
   type Order,
   type Site,
@@ -29,6 +28,7 @@ import { addMember } from './account.ts';
 import { provisionAccount } from '../provision.ts';
 import { createSite } from '../sites.ts';
 import { checkDomain } from '../domains.ts';
+import { auditLog } from '../booking.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { activeSessions, createTicket, endSession, hqAudit, ownerEmail, startSession } from '../support.ts';
 import { plansOf } from './settings.ts';
@@ -143,6 +143,9 @@ export async function checkRequest(r: Pick<AccessRequest, 'website' | 'email' | 
 
 /** Makana's Cloud Run services: `makana-<name>` in infra/terraform/run.tf. */
 const CLOUD_RUN = ['api', 'auth', 'edge'];
+/** Status words for HQ's audit log, as the dashboard shows them. */
+const REQUEST_STATUS = { new: 'moved to New', review: 'in review', info: 'needs info', approved: 'approved', declined: 'declined' } as const;
+const TICKET_STATUS = { open: 'reopened', waiting: 'waiting on customer', solved: 'solved' } as const;
 
 /** One row of HQ's Services table (`GET /hq/services`). p95 and err are null where nothing is measured. */
 interface HqService {
@@ -307,6 +310,12 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     if (!cur) throw notFound('Request not found');
     const next = { ...cur, ...b, updatedAt: nowIso() };
     await p.db.set(P.request(cur.id), next);
+    const said = [
+      b.status && b.status !== cur.status && REQUEST_STATUS[b.status],
+      b.note !== undefined && b.note !== cur.note && 'internal note changed',
+      ...(b.checks ? (Object.keys(b.checks) as (keyof typeof b.checks)[]).filter((k) => b.checks![k] !== cur.checks[k]).map((k) => `${k} ${b.checks![k] ? 'checked' : 'unchecked'}`) : [])
+    ].filter(Boolean);
+    if (said.length) await hqAudit(p, me(c), `Request · ${cur.business} · ${said.join(' · ')}`);
     return c.json(next);
   });
   r.post('/hq/requests/:id/ask', async (c) => {
@@ -530,6 +539,12 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     if (!t) throw notFound('Ticket not found');
     const next = { ...t, ...b, updatedAt: nowIso() };
     await p.db.set(P.ticket(t.id), next);
+    const said = [
+      b.status && b.status !== t.status && TICKET_STATUS[b.status],
+      b.assignee !== undefined && b.assignee !== t.assignee && (b.assignee ? `assigned to ${b.assignee}` : 'unassigned'),
+      b.priority && b.priority !== t.priority && `priority ${b.priority}`
+    ].filter(Boolean);
+    if (said.length) await hqAudit(p, me(c), `Ticket ${t.id} · ${t.accountName} · ${said.join(' · ')}`);
     return c.json(next);
   });
   /** A reply, emailed to the ticket's address, or an internal note when the text starts with /note. */
@@ -549,6 +564,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
       const to = t.email || (a ? await ownerEmail(p, a) : '');
       if (to) await p.mailer.send({ to, subject: `Re: [${t.id}] ${t.subject}`, text: `${text}\n\n${me(c)}, Makana support`, category: 'support' }).then(() => (emailed = to), () => undefined);
     }
+    await hqAudit(p, me(c), `${internal ? 'Internal note on' : 'Replied to'} ticket ${t.id} · ${t.accountName}`);
     return c.json({ ...next, emailed });
   });
   /** Staff viewing an account they're not on, active in the last 30 minutes. */
@@ -624,7 +640,8 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     for (const k of Object.keys(words) as (keyof typeof b)[]) if (before[k] !== b[k]) await hqAudit(p, me(c), `Fee rule · ${words[k]} ${b[k] ? 'on' : 'off'}`);
     return c.json(b);
   });
-  r.get('/hq/audit', async (c) => c.json(await p.db.list<AuditEntry>(P.hqAudits(), { orderBy: ['at', 'desc'], limit: 500 })));
+  /** HQ's staff audit log: search with `q`, download with `format=csv` (see `auditLog`). */
+  r.get('/hq/audit', (c) => auditLog(c, p, P.hqAudits(), 'makana-hq-audit-log.csv'));
 
   return r;
 }

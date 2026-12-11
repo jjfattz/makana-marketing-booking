@@ -13,7 +13,6 @@ import {
   nowIso,
   z,
   type ApiKey,
-  type AuditEntry,
   type Member,
   type Order,
   type Plan,
@@ -24,7 +23,7 @@ import {
 import type { Platform } from '@makana/platform';
 import { HttpError, P, body, badRequest, forbidden, need, notFound, withAccount, type Env } from '../lib.ts';
 import { billingOf, billingView, changePlan, payOpen, saveCard, startPlan } from '../billing.ts';
-import { audit, fill, settingsOf, templateVars, todayFor } from '../booking.ts';
+import { audit, auditLog, fill, settingsOf, templateVars, todayFor } from '../booking.ts';
 import { attempt, health, type Delivery } from '../webhooks.ts';
 import { applyConnected, feeRules, onboardingLink, plansOf } from '../connect.ts';
 import { localDay } from './sell.ts';
@@ -360,17 +359,7 @@ export function settingsRoutes(p: Platform) {
 
   /* ---------- audit log ---------- */
 
-  r.get('/audit', need('account', 'full'), async (c) => {
-    const q = (c.req.query('q') ?? '').toLowerCase();
-    let list = await p.db.list<AuditEntry>(P.audits(c.get('account').id), { orderBy: ['at', 'desc'], limit: 2000 });
-    if (q) list = list.filter((x) => `${x.who} ${x.what} ${x.ip}`.toLowerCase().includes(q));
-    if (c.req.query('format') === 'csv') {
-      c.header('content-type', 'text/csv; charset=utf-8');
-      c.header('content-disposition', 'attachment; filename="audit-log.csv"');
-      return c.body(['When,Who,Action,IP', ...list.map((x) => [x.at, x.who, x.what, x.ip].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n') + '\n');
-    }
-    return c.json(list.slice(0, Number(c.req.query('limit') ?? 200)));
-  });
+  r.get('/audit', need('account', 'full'), (c) => auditLog(c, p, P.audits(c.get('account').id), 'audit-log.csv'));
 
   return r;
 }
