@@ -93,6 +93,9 @@ export const P = {
   audits: (a: string) => `accounts/${a}/audit`,
   audit: (a: string, id: string) => `accounts/${a}/audit/${id}`,
   payLink: (token: string) => `payLinks/${token}`,
+  /** Seats held while a guest checks out on a website. */
+  holds: (a: string) => `accounts/${a}/holds`,
+  hold: (a: string, id: string) => `accounts/${a}/holds/${id}`,
   /* Makana HQ */
   requests: () => 'hqRequests',
   request: (id: string) => `hqRequests/${id}`,

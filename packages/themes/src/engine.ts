@@ -710,7 +710,7 @@ export class ThemeRenderer {
     }
     for (const [file, css] of st.styles) parts.push(`<style data-from="${esc(file)}">${css.replace(/<\/style/gi, '')}</style>`);
     for (const [file, js] of st.scripts) parts.push(`<script data-from="${esc(file)}" defer>${js.replace(/<\/script/gi, '<\\/script')}</script>`);
-    if (this.opts.componentsUrl) parts.push(`<script type="module" src="${esc(this.opts.componentsUrl)}"></script>`);
+    if (this.opts.componentsUrl) parts.push(`<script src="${esc(this.opts.componentsUrl)}" async></script>`);
     if (this.opts.designMode) parts.push(`<script>${DESIGN_SCRIPT}</script>`);
     return parts.join('\n');
   }

@@ -12,7 +12,7 @@ real data. Where a mockup feature isn't real yet, the product says so ("planned"
 | `packages/platform` | Adapters for Firestore, Cloud Storage, SendGrid, Stripe, Twilio and sign-in tokens, each with a local version for development and tests | services |
 | `packages/themes` | The Liquid theme engine, theme check, publishing, and **Harbor**, the default theme | services |
 | `services/auth` | Email one-time codes (SendGrid) and Firebase custom tokens | Cloud Run behind API Gateway |
-| `services/api` | The dashboard API, guest payment and booking pages (`/pay/*`, `/b/*`), scheduled jobs (`jobs.ts`), webhooks (`webhooks.ts`) | Cloud Run behind API Gateway |
+| `services/api` | The dashboard API, guest booking on websites (`routes/book.ts`, and the `<makana-*>` components in `src/embed/v1.js`), guest payment and booking pages (`/pay/*`, `/b/*`), scheduled jobs (`jobs.ts`), webhooks (`webhooks.ts`) | Cloud Run behind API Gateway |
 | `services/edge` | Serves published customer sites by host name from Cloud Storage | Cloud Run behind the load balancer and Cloud CDN |
 | `apps/dashboard` | The admin dashboard (React + Vite), built to static files for a bucket | Cloud Storage behind the load balancer |
 | `infra/` | Terraform, the service Dockerfile and the deploy guide for Google Cloud | |
@@ -23,7 +23,7 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-10)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (55 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (67 tests).
 
 | Area | State |
 |---|---|
@@ -31,9 +31,10 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). Needs a fresh side-by-side check against the mockup |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
+| Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists, 3D Secure card challenges (with #6), allowed sites and partner credit for embeds (#19) |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
 | Partners & resale (resellers, suppliers, commissions, payouts) | Built for partners inside one account. The cross-account network directory is planned |
-| Promotions (promo codes, automatic discounts, gift cards) | Built and applied to orders: promo code and gift card fields in Point of sale, automatic discounts in every quote, uses and limits counted, gift cards redeemed as payment. Guest checkout passes `promo` and `giftCards` to `placeOrder` once #5 lands. "Selected days" automatic discounts have no days to pick yet, so they never match |
+| Promotions (promo codes, automatic discounts, gift cards) | Built and applied to orders: promo code and gift card fields in Point of sale, automatic discounts in every quote, uses and limits counted, gift cards redeemed as payment. Website checkout has promo code and gift card fields too. "Selected days" automatic discounts have no days to pick yet, so they never match |
 | Reports, Notifications | Built |
 | Settings: business, profile, team & roles, email & SMS, payments, taxes & fees, notification rules, policies & waivers, developers & API, plan, audit log | Built and compared with the mockup section by section |
 | Webhooks | Built. Signed events for orders, bookings, check-in, customers and availability (list and payloads at the top of `services/api/src/webhooks.ts`), retries, 7-day success rate and Healthy / Retrying / Failing in Settings → Developers. The seed's two endpoints and the retrying Zapier send are sample data |
@@ -57,11 +58,11 @@ Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request
 editor (checked earlier).
 
 ### Beta blockers
-1. ~~Apply discounts to orders~~ Done (#3). The website checkout still needs its promo code and gift card fields (#5).
+1. ~~Apply discounts to orders~~ Done (#3).
 2. ~~HQ Access requests page~~ Done (#4). Creating a Stripe connected account during approval waits on #6 and
    shows as "Planned" in the provisioning dialog.
-3. **Guest booking on customer websites**: `<makana-calendar>` / `<makana-book>`, public availability, holds, Stripe
-   Elements checkout through `placeOrder`. #5
+3. ~~Guest booking on customer websites~~ Done (#5). 3D Secure challenges come with Stripe Connect (#6); the
+   Embeds tab's allowed sites and partner credit with #19.
 4. **Stripe Connect Express for real**: onboarding, platform fee, resale transfers, payout webhooks. #6
 5. **Custom domains**: DNS checks, certificates, the Domains & SSL tab, the "Domain or SSL problem" alert. #7
 6. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
@@ -150,6 +151,19 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   (`order.giftcards`). Cards are checked, the card charged for the rest, then the balances taken in one transaction;
   a failure undoes the steps before it. Refunds go back to the card or cash first and the rest back onto the gift
   cards. Turning off Gift cards in Settings → Payments stops redeeming them.
+- **Guest booking** (`services/api/src/routes/book.ts`) is public, with CORS open to any site, and goes through the same
+  `quote` and `placeOrder` as point of sale, so discounts, gift cards, emails, alerts, webhooks and reports all apply.
+  On top of point of sale's rules it only sells what's marked for websites (tickets, add-ons, sessions), keeps to the
+  tour's cut-off, booking window and guest limits, and checks required answers, the waiver signature and the terms box.
+  Accounts and tours can be named by id or by handle and slug. Orders from a hosted site are `website` with the site;
+  from anywhere else `embed`, with the page's host as the customer's source.
+- **Seat holds** are documents (`accounts/{a}/holds/{id}`) that `departures` counts as held until they expire (the
+  account's hold time, 15 min by default). The guest's own hold is ignored when their order is placed, then deleted;
+  closing the overlay or leaving the page releases it. Tours with "Hold seats during checkout" off get no hold.
+- **The components** are one plain script (`services/api/src/embed/v1.js`, served at `/v1/embed.js`) using shadow DOM,
+  so a site's CSS can't break them; they take the page's `--button`, `--text`, `--line` and `--radius` (or `--mk-*`)
+  colours. Stripe's card field sits in the page's own DOM and is slotted into the overlay. The theme engine adds the
+  script to every hosted page with the account and site in its URL; other sites use `data-account` on the tag.
 - **Account provisioning reports each step.** `createAccount` (`services/api/src/routes/hq.ts`) returns what each step
   did (`done`, `failed`, `skipped` or `planned`), and HQ shows exactly that. Only creating the workspace can fail the
   whole call; a website or email that fails leaves a working account. Approving a request checks the free address

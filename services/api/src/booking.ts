@@ -120,7 +120,7 @@ export interface Departure {
   cap: number;
   /** Seats sold (paid or confirmed). For private tours, units. */
   booked: number;
-  /** Seats held by unpaid payment links. */
+  /** Seats held by unpaid payment links and by guests checking out on a website. */
   held: number;
   /** People on the manifest. */
   guests: number;
@@ -133,6 +133,20 @@ export interface Departure {
   note: string;
   /** Session-only ticket prices. */
   prices?: Record<string, number>;
+  /** False when the session is closed to online sales. */
+  web: boolean;
+}
+
+/** Seats a guest holds while checking out on a website. Counted as held until `until`. */
+export interface Hold {
+  id: string;
+  tourId: string;
+  session: string;
+  date: DayKey;
+  time: string;
+  seats: number;
+  until: string;
+  createdAt: string;
 }
 
 const holding = (b: Booking, now = Date.now()) => b.status === 'pending' && !!b.holdUntil && Date.parse(b.holdUntil) > now;
@@ -147,9 +161,10 @@ function tourSummary(t: Tour) {
 export async function departures(p: Platform, a: string, from: DayKey, to: DayKey = from, o: { tourId?: string; includeClosed?: boolean; tours?: Tour[] } = {}): Promise<Departure[]> {
   const tours = (o.tours ?? (await p.db.list<Tour>(P.tours(a)))).filter((t) => (o.tourId ? t.id === o.tourId : t.status === 'active'));
   const where: [string, '>=' | '<=' | '==', unknown][] = from === to ? [['date', '==', from]] : [['date', '>=', from], ['date', '<=', to]];
-  const [bookings, overrides] = await Promise.all([
+  const [bookings, overrides, holds] = await Promise.all([
     p.db.list<Booking>(P.bookings(a), { where: o.tourId ? [...where, ['tourId', '==', o.tourId]] : where }),
-    p.db.list<SessionOverride>(P.sessions(a), { where: o.tourId ? [...where, ['tourId', '==', o.tourId]] : where })
+    p.db.list<SessionOverride>(P.sessions(a), { where: o.tourId ? [...where, ['tourId', '==', o.tourId]] : where }),
+    p.db.list<Hold>(P.holds(a), { where: o.tourId ? [...where, ['tourId', '==', o.tourId]] : where })
   ]);
   const bySession = new Map<string, Booking[]>();
   for (const b of bookings) {
@@ -158,6 +173,8 @@ export async function departures(p: Platform, a: string, from: DayKey, to: DayKe
     bySession.get(k)!.push(b);
   }
   const now = Date.now();
+  const heldOnline = new Map<string, number>();
+  for (const h of holds) if (Date.parse(h.until) > now) heldOnline.set(h.session, (heldOnline.get(h.session) ?? 0) + h.seats);
   const out: Departure[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     for (const t of tours) {
@@ -176,7 +193,7 @@ export async function departures(p: Platform, a: string, from: DayKey, to: DayKe
           time: s.time,
           cap: s.cap,
           booked: live.reduce((n, b) => n + b.seats, 0),
-          held: bs.filter((b) => holding(b, now)).reduce((n, b) => n + b.seats, 0),
+          held: bs.filter((b) => holding(b, now)).reduce((n, b) => n + b.seats, 0) + (heldOnline.get(sessionKey(t.id, d, s.time)) ?? 0),
           guests: live.reduce((n, b) => n + b.party, 0),
           checkedIn: live.reduce((n, b) => n + guestsIn(b), 0),
           bookings: live.length,
@@ -185,6 +202,7 @@ export async function departures(p: Platform, a: string, from: DayKey, to: DayKe
           extra: s.extra,
           closed: s.closed,
           note: s.note,
+          web: overrides.find((x) => x.tourId === t.id && x.date === d && x.time === s.time)?.channels?.web ?? true,
           ...(s.prices ? { prices: s.prices } : {})
         });
       }
@@ -248,8 +266,11 @@ export interface OrderRequest {
   utm?: string;
   device?: string;
   lines: LineRequest[];
-  /** What happens with payment. */
-  pay: 'link' | 'card' | 'cash' | 'later' | 'invoice' | 'paid' | 'deposit';
+  /**
+   * What happens with payment. `deposit` charges the deposit through `charge` when given;
+   * `arrival` confirms the seats with nothing paid yet (website tours that are paid on arrival).
+   */
+  pay: 'link' | 'card' | 'cash' | 'later' | 'invoice' | 'paid' | 'deposit' | 'arrival';
   method?: string;
   paymentId?: string;
   approval?: { ask: string; reason: string };
@@ -266,6 +287,8 @@ export interface OrderRequest {
   quiet?: boolean;
   /** Add the lines to an existing order instead of a new one. */
   intoOrder?: string;
+  /** A website checkout's seat hold: its seats count as free for this order, and it's released once the order is placed. */
+  hold?: string;
 }
 
 async function nextNumber(p: Platform, a: string): Promise<number> {
@@ -289,7 +312,7 @@ export interface SaleInfo {
  * With `sale`, promo codes and automatic discounts are applied; without it (payments, reschedules,
  * lines added to an order) there are none.
  */
-export async function quote(p: Platform, a: string, lines: LineRequest[], o: { force?: boolean; ignoreBookings?: string[]; today?: DayKey; sale?: SaleInfo } = {}) {
+export async function quote(p: Platform, a: string, lines: LineRequest[], o: { force?: boolean; ignoreBookings?: string[]; ignoreHold?: string; today?: DayKey; sale?: SaleInfo } = {}) {
   const [acct, settings, tours, addonLib, autos] = await Promise.all([accountOf(p, a), settingsOf(p, a), p.db.list<Tour>(P.tours(a)), p.db.list<Addon>(P.addons(a)), o.sale ? p.db.list<AutoDiscount>(P.autos(a)) : Promise.resolve([])]);
   const today = o.today ?? todayFor(acct);
   const fillAuto = autos.some((x) => x.on && x.cond === 'fill');
@@ -310,6 +333,11 @@ export async function quote(p: Platform, a: string, lines: LineRequest[], o: { f
       if (o.ignoreBookings?.length) {
         const mine = await p.db.list<Booking>(P.bookings(a), { where: [['session', '==', dep.key]] });
         for (const b of mine) if (o.ignoreBookings.includes(b.id) && (counts(b) || holding(b))) taken -= b.seats;
+      }
+      if (o.ignoreHold) {
+        // The guest's own checkout hold is theirs to use.
+        const h = await p.db.get<Hold>(P.hold(a, o.ignoreHold));
+        if (h && h.session === dep.key && Date.parse(h.until) > Date.now()) taken -= h.seats;
       }
       const free = dep.cap - taken;
       if (line.seats > free) throw conflict(free <= 0 ? `${tour.name} at ${time12(req.time)} on ${fmtDay(req.date)} is sold out` : `Only ${free} seat${free === 1 ? '' : 's'} left on ${tour.name} at ${time12(req.time)}`);
@@ -439,7 +467,7 @@ const genGuests = (tour: Tour, line: ReturnType<typeof priceLine>, lead: string)
 
 export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promise<{ order: Order; bookings: Booking[] }> {
   // Lines added to an existing order keep that order's discounts and don't get new ones.
-  const q = await quote(p, a, r.lines, { force: r.force, sale: r.intoOrder ? undefined : { channel: r.channel, promo: r.promo, customer: r.customer } });
+  const q = await quote(p, a, r.lines, { force: r.force, ignoreHold: r.hold, sale: r.intoOrder ? undefined : { channel: r.channel, promo: r.promo, customer: r.customer } });
   if (q.promoError) throw badRequest(q.promoError);
   const { acct, settings } = q;
   const at = r.createdAt ?? nowIso();
@@ -493,6 +521,10 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
     status = 'deposit';
     depositPct = Math.max(...q.priced.map((x) => x.tour.bookingRules.deposit || 25));
     paid = Math.max(giftPaid, Math.round((q.totals.total * depositPct) / 100));
+  } else if (pay === 'arrival') {
+    status = 'awaiting';
+    paid = giftPaid;
+    method = 'Pay on arrival';
   } else if (pay === 'invoice') {
     method = method || 'Reseller invoice';
   } else if (pay === 'cash') {
@@ -504,8 +536,9 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
   if (q.promo) await claimPromo(p, a, q.promo.id, 1);
   let charged: { id: string; method: string } | null = null;
   try {
-    if (pay === 'card' && r.charge && rest > 0) {
-      charged = await r.charge(rest, `${q.priced.map((x) => x.tour.name).join(', ')} · ${r.customer.name}`);
+    const toCharge = pay === 'card' ? rest : pay === 'deposit' ? paid - giftPaid : 0;
+    if (r.charge && toCharge > 0) {
+      charged = await r.charge(toCharge, `${q.priced.map((x) => x.tour.name).join(', ')} · ${r.customer.name}${pay === 'deposit' ? ` · ${depositPct}% deposit` : ''}`);
       paymentId = charged.id;
       method = gifts.length ? `Gift card + ${charged.method}` : charged.method;
     }
@@ -520,7 +553,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
     await redeemGiftCards(p, a, gifts, `Used on order #${id}`, at);
   } catch (e) {
     if (q.promo) await claimPromo(p, a, q.promo.id, -1).catch(() => undefined);
-    if (charged) await p.payments.refund({ payment: charged.id, amount: rest, account: settings.payments.accountId || undefined }).catch(() => undefined);
+    if (charged) await p.payments.refund({ payment: charged.id, amount: pay === 'deposit' ? paid - giftPaid : rest, account: settings.payments.accountId || undefined }).catch(() => undefined);
     throw e;
   }
   for (const d of q.discounts.filter((x) => x.kind === 'auto')) {
@@ -559,7 +592,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
       siteDomain: site ? primaryDomain(site) : '',
       rep: r.rep ?? '',
       partner: partner?.name ?? '',
-      status: status === 'awaiting' ? 'pending' : checked ? 'checked-in' : 'confirmed',
+      status: status === 'awaiting' && pay !== 'arrival' ? 'pending' : checked ? 'checked-in' : 'confirmed',
       holdUntil,
       checkedIn: checked,
       checkedInAt: checked ? new Date(instant(x.req.date, x.req.time, acct.timezone) - 20 * 60_000).toISOString() : null,
@@ -580,6 +613,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
   for (const g of gifts) tl.push({ ic: 'gift', text: `Gift card ${maskCard(g.code)} redeemed · ${money(g.amount, true)}, ${money(g.balance - g.amount, true)} left on the card`, at, by: '' });
   if (status === 'awaiting' && pay === 'link') tl.push({ ic: 'link', text: 'Payment link sent by text and email', at, by });
   if (status === 'awaiting' && pay === 'later') tl.push({ ic: 'clock', text: `Reserved without payment · approval requested from ${r.approval?.ask ?? 'a manager'}`, at, by });
+  if (status === 'awaiting' && pay === 'arrival') tl.push({ ic: 'clock', text: 'Reserved online · pays on arrival', at, by: '' }, { ic: 'mail', text: 'Booking confirmation emailed', at, by: '' });
   if (status === 'paid' || status === 'deposit') {
     if (paid > giftPaid) tl.push({ ic: 'card', text: `Payment of ${money(paid - giftPaid, true)} succeeded · ${charged?.method ?? (method.replace(/^Gift card \+ /, '') || 'card')}`, at, by: '' });
     tl.push({ ic: 'mail', text: 'Booking confirmation emailed', at, by: '' });
@@ -639,20 +673,23 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
   }
   await p.db.set(P.order(a, id), order);
   for (const b of bookings) await p.db.set(P.booking(a, b.id), b);
+  if (r.hold) await p.db.delete(P.hold(a, r.hold)).catch(() => undefined);
   if (!r.quiet) {
     if (!existing) await emit(p, a, 'order.created', { order, bookings });
     for (const booking of bookings) await emit(p, a, 'booking.created', { booking });
     if (paid > 0) await emit(p, a, 'order.paid', { order, amount: paid });
     await refreshCustomer(p, a, r.customer.id);
     const first = q.priced[0];
+    // Pay-on-arrival bookings are confirmed seats, so they count as new bookings.
+    const waiting = status === 'awaiting' && pay !== 'arrival';
     await notify(p, a, {
-      ic: status === 'awaiting' ? 'link' : 'ticket',
-      tone: status === 'awaiting' ? 'info' : 'ok',
+      ic: waiting ? 'link' : 'ticket',
+      tone: waiting ? 'info' : 'ok',
       kind: 'Bookings',
-      title: status === 'awaiting' ? `Payment link sent · #${id}` : `New booking · ${first.tour.name}, ${fmtDay(first.req.date)} ${time12(first.req.time)}`,
+      title: waiting ? `Payment link sent · #${id}` : `New booking · ${first.tour.name}, ${fmtDay(first.req.date)} ${time12(first.req.time)}`,
       body: `${r.customer.name} · ${q.totals.guests} guest${q.totals.guests === 1 ? '' : 's'} · ${channelLabel(chan)} · ${money(q.totals.total, true)}`,
       href: `/orders/${id}`,
-      events: status === 'awaiting' ? [] : ['booking', ...(q.totals.total > 50000 ? ['big'] : [])]
+      events: waiting ? [] : ['booking', ...(q.totals.total > 50000 ? ['big'] : [])]
     });
     // A departure that just passed 90% full.
     for (const x of q.priced) {
@@ -662,7 +699,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
         await notify(p, a, { ic: 'users', tone: 'warn', kind: 'Bookings', title: `${x.tour.name} ${time12(x.req.time)} is ${after >= x.cap ? 'sold out' : `${Math.round((after / x.cap) * 100)}% full`}`, body: `${fmtDay(x.req.date)} · ${after} of ${x.cap} seats`, href: `/calendar?date=${x.req.date}`, events: ['full'] });
     }
     if (pay === 'link') await sendPayLink(p, a, order).catch(() => undefined);
-    else if (status !== 'awaiting') await sendTemplate(p, a, 'confirm', order).catch(() => undefined);
+    else if (!waiting) await sendTemplate(p, a, 'confirm', order).catch(() => undefined);
   }
   return { order, bookings };
 }

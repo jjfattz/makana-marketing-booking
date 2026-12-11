@@ -37,6 +37,11 @@ export async function uniqueHandle(p: Platform, wanted: string): Promise<string>
   return `${base}-${newId(5)}`;
 }
 
+/** The booking components script for a site's pages. Previews show availability but don't take bookings. */
+export function componentsUrl(p: Platform, accountId: string, siteId: string, preview = false): string {
+  return `${p.config.apiUrl}/v1/embed.js?account=${encodeURIComponent(accountId)}&site=${encodeURIComponent(siteId)}${preview ? '&preview=1' : ''}`;
+}
+
 /** Creates a site with the system pages, two menus and Harbor as its live theme. */
 export async function createSite(p: Platform, store: ThemeStore, account: Account, input: { name: string; handle?: string }, by: string): Promise<Site> {
   const handle = input.handle ? slugify(input.handle) : await uniqueHandle(p, input.name);
@@ -146,6 +151,7 @@ export async function publishSite(p: Platform, store: ThemeStore, account: Accou
       version,
       readAsset: (path) => store.readRaw(account.id, theme, path),
       formAction: `${p.config.apiUrl}/v1/forms/${account.id}/${site.id}`,
+      componentsUrl: componentsUrl(p, account.id, site.id),
       visitUrl: `${p.config.apiUrl}/v1/visit/${account.id}/${site.id}`
     });
     if (built.issues.length) {

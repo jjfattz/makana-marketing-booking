@@ -253,7 +253,11 @@ test('publish builds the site and the edge serves it by host', async () => {
   assert.match(html, /\/assets\/theme.css\?v=1/);
   const tour = await get('/tours/turtle-canyon-snorkel');
   assert.equal(tour.status, 200);
-  assert.match(await tour.text(), /Turtle Canyon Snorkel/);
+  const tourHtml = await tour.text();
+  assert.match(tourHtml, /Turtle Canyon Snorkel/);
+  // The booking components load on every page, with the account and site they book for.
+  assert.match(tourHtml, new RegExp(`<script src="http://api.test/v1/embed.js\\?account=${accountId}&amp;site=${siteId}" async></script>`));
+  assert.match(tourHtml, /<makana-calendar tour="[\w-]+" label="Check availability">/);
   assert.equal((await get('/assets/theme.css')).headers.get('content-type'), 'text/css; charset=utf-8');
   const missing = await get('/nope');
   assert.equal(missing.status, 404);
