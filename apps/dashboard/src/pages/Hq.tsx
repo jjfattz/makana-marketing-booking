@@ -1170,9 +1170,373 @@ function NewTicketModal({ onClose, onDone }: { onClose: () => void; onDone: (t: 
   );
 }
 
+/* ---------- plans & fees ---------- */
+
+/** One plan from `GET /hq/plans`, with the accounts on it and their MRR. */
+interface HqPlan {
+  id: string;
+  name: string;
+  monthly: number;
+  feePct: number;
+  feeFixed: number;
+  sites: number;
+  seats: number;
+  features: string[];
+  accounts: number;
+  trials: number;
+  mrr: number;
+}
+interface FeeRules {
+  resale: boolean;
+  refundFee: boolean;
+  minFee: boolean;
+}
+interface HqPlansData {
+  plans: HqPlan[];
+  rules: FeeRules;
+  minFee: number;
+  trialDays: number;
+  coupons: (CouponInfo & { accounts: number })[];
+}
+
+/** 1000 or more websites or seats means no limit, as in `DEFAULT_PLANS` (services/api/src/connect.ts). */
+const UNLIMITED = 1000;
+const limWord = (n: number) => (n >= UNLIMITED ? '∞' : String(n));
+const feeWords = (p: Pick<HqPlan, 'feePct' | 'feeFixed'>) => `${p.feePct.toFixed(1)}%${p.feeFixed ? ` + ${money(p.feeFixed)}` : ''}`;
+const couponWords = (c: CouponInfo) => `${c.percentOff}% off ${c.months ? plural(c.months, 'month') : 'forever'}`;
+/**
+ * A plan's `features` are the lines on its card in Settings → Makana plan. The first lines say its limits; the
+ * plan dialog writes them from the Websites and Team seats fields, so they always match the limits that apply.
+ */
+const LIMIT_LINE = /^(\d+|unlimited) (websites?|(team )?seats)$/i;
+const limitLines = (sites: number, seats: number) => [sites >= UNLIMITED ? 'Unlimited websites' : plural(sites, 'website'), seats >= UNLIMITED ? 'Unlimited seats' : `${seats} team seats`];
+/** The mockup's "Includes" list. These are words on the plan card; nothing is switched on or off by them. */
+const PLAN_INCLUDES = ['Resale network', 'Text messages', 'API and webhooks', 'Custom domains', 'Priority support', 'AI features (when released)'];
+
+/** Makana staff: the plans, the booking fee rules, the free trial and coupons. */
+export function HqPlans() {
+  const { me } = useMe();
+  const [qp, setQp] = useQuery();
+  const d = useLoad((s) => get<HqPlansData>('/hq/plans', s), []);
+  const run = useAction();
+  const confirm = useConfirm();
+  const [saving, setSaving] = useState('');
+  const [newCoupon, setNewCoupon] = useState(false);
+  if (!me.user.staff) return <p className="muted">Only Makana staff can open HQ.</p>;
+  const plans = d.data?.plans ?? [];
+  const edit = qp.get('plan');
+  const editing = edit === 'new' ? null : plans.find((p) => p.id === edit);
+  const setRule = async (k: keyof FeeRules, on: boolean) => {
+    if (!d.data) return;
+    const rules = { ...d.data.rules, [k]: on };
+    setSaving(k);
+    const ok = await run(() => api<FeeRules>('PUT', '/hq/fee-rules', rules), 'Fee rule saved · applies from the next charge');
+    setSaving('');
+    if (ok) d.set((x) => ({ ...x, rules: ok }));
+  };
+  const removeCoupon = async (c: CouponInfo & { accounts: number }) => {
+    const ok = await confirm({
+      title: `Remove ${c.id}?`,
+      body: `Staff can’t give ${c.id} to more accounts. ${c.accounts ? `The ${plural(c.accounts, 'subscription')} that ${c.accounts === 1 ? 'has' : 'have'} it keep${c.accounts === 1 ? 's' : ''} it until it runs out.` : 'No subscription has it now.'}`,
+      ok: 'Remove coupon',
+      danger: true
+    });
+    if (ok && (await run(() => api('DELETE', `/hq/coupons/${c.id}`), `${c.id} removed`))) d.reload();
+  };
+  return (
+    <>
+      <Crumbs items={[[null, 'Plans & fees']]} />
+      <PageHead title="Plans & fees" sub="What each plan includes and the per-booking platform fee taken through Stripe Connect.">
+        <Btn icon="plus" kind="primary" onClick={() => setQp({ plan: 'new' })}>
+          New plan
+        </Btn>
+      </PageHead>
+      {d.error ? (
+        <ErrorBox error={d.error} retry={d.reload} />
+      ) : !d.data ? (
+        <Loading />
+      ) : (
+        <>
+          <section className="card">
+            <Table<HqPlan>
+              id="hq-plans"
+              rows={plans}
+              stack={false}
+              onRow={(p) => setQp({ plan: p.id })}
+              cols={[
+                { l: 'Plan', f: (p) => <b>{p.name}</b>, s: (p) => p.name },
+                { l: 'Monthly', r: true, f: (p) => money(p.monthly), s: (p) => p.monthly },
+                { l: 'Platform fee', r: true, f: (p) => feeWords(p), s: (p) => p.feePct },
+                { l: 'Websites', r: true, f: (p) => limWord(p.sites), s: (p) => p.sites },
+                { l: 'Seats', r: true, f: (p) => limWord(p.seats), s: (p) => p.seats },
+                { l: 'Accounts', r: true, f: (p) => <span title={p.trials ? `${p.trials} in the free trial` : undefined}>{num(p.accounts)}</span>, s: (p) => p.accounts },
+                { l: 'MRR', r: true, f: (p) => <b>{money(p.mrr)}</b>, s: (p) => p.mrr }
+              ]}
+            />
+          </section>
+          <div className="grid g2" style={{ marginTop: 16 }}>
+            <Card title="Fee rules">
+              <ToggleRow title="Charge platform fee on reseller sales" sub="Taken once, from the reseller’s side" on={d.data.rules.resale} disabled={!!saving} onChange={(v) => setRule('resale', v)} />
+              <ToggleRow title="Refund platform fee with full refunds" sub="Recommended for guest goodwill" on={d.data.rules.refundFee} disabled={!!saving} onChange={(v) => setRule('refundFee', v)} />
+              <ToggleRow title="Minimum fee per booking" sub={money(d.data.minFee)} on={d.data.rules.minFee} disabled={!!saving} onChange={(v) => setRule('minFee', v)} />
+            </Card>
+            <Card
+              title="Trials and coupons"
+              actions={
+                <Btn size="sm" icon="plus" onClick={() => setNewCoupon(true)}>
+                  New coupon
+                </Btn>
+              }
+            >
+              <Dl
+                items={[
+                  ['Free trial', `${d.data.trialDays} days, no card`],
+                  [
+                    'Active coupons',
+                    d.data.coupons.length ? (
+                      <div className="stack sm">
+                        {d.data.coupons.map((c) => (
+                          <span key={c.id} title={c.name}>
+                            {c.id} · {couponWords(c)}
+                            {c.accounts ? <span className="muted"> · {plural(c.accounts, 'account')}</span> : null}{' '}
+                            <button type="button" className="a-link" style={{ fontSize: 12.5, marginLeft: 6 }} onClick={() => removeCoupon(c)}>
+                              Remove
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      'None'
+                    )
+                  ]
+                ]}
+              />
+              <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
+                First month free (FIRSTMONTH) is built in. Give coupons from an account’s Change plan.
+              </p>
+            </Card>
+          </div>
+        </>
+      )}
+      {edit && d.data && (edit === 'new' || editing) && (
+        <PlanEditModal
+          plan={editing ?? null}
+          plans={plans}
+          onClose={() => setQp({ plan: null })}
+          onDone={() => {
+            setQp({ plan: null });
+            d.reload();
+          }}
+        />
+      )}
+      {newCoupon && (
+        <CouponModal
+          onClose={() => setNewCoupon(false)}
+          onDone={() => {
+            setNewCoupon(false);
+            d.reload();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** "$" or "%" inputs as numbers, with empty meaning not set. */
+const numIn = (s: string) => (s.trim() === '' ? NaN : Number(s.replace(/[$,%\s]/g, '')));
+/** Websites and Team seats: a number, or Unlimited (stored as 1000). */
+const limitIn = (s: string) => (/^(unlimited|∞|)$/i.test(s.trim()) ? UNLIMITED : Number(s.trim()));
+
+/** New plan and editing a plan, from the mockup's `plan-new` dialog. */
+function PlanEditModal({ plan, plans, onClose, onDone }: { plan: HqPlan | null; plans: HqPlan[]; onClose: () => void; onDone: () => void }) {
+  const run = useAction();
+  const [name, setName] = useState(plan?.name ?? '');
+  const [monthly, setMonthly] = useState(plan ? String(plan.monthly / 100) : '799');
+  const [fee, setFee] = useState(plan ? String(plan.feePct) : '0.8');
+  const [sites, setSites] = useState(plan ? (plan.sites >= UNLIMITED ? 'Unlimited' : String(plan.sites)) : 'Unlimited');
+  const [seats, setSeats] = useState(plan ? (plan.seats >= UNLIMITED ? 'Unlimited' : String(plan.seats)) : 'Unlimited');
+  // The plan's own lines that aren't limits, after the mockup's list, so saving never drops one.
+  const extra = (plan?.features ?? []).filter((x) => !LIMIT_LINE.test(x) && !PLAN_INCLUDES.includes(x));
+  const options = [...PLAN_INCLUDES, ...extra];
+  const [includes, setIncludes] = useState<string[]>(plan ? plan.features.filter((x) => !LIMIT_LINE.test(x)) : PLAN_INCLUDES);
+  const [busy, setBusy] = useState(false);
+  const price = numIn(monthly);
+  const pct = numIn(fee);
+  const nSites = limitIn(sites);
+  const nSeats = limitIn(seats);
+  const taken = plans.some((p) => p.id !== plan?.id && p.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const problem = !name.trim()
+    ? 'Give the plan a name'
+    : taken
+      ? `There’s already a plan called ${name.trim()}`
+      : !(price >= 0)
+        ? 'Enter a monthly price'
+        : !(pct >= 0 && pct <= 20)
+          ? 'The platform fee is between 0% and 20%'
+          : ![nSites, nSeats].every((n) => Number.isInteger(n) && n >= 0 && n <= UNLIMITED)
+            ? 'Websites and team seats are whole numbers, or Unlimited'
+            : '';
+  const save = async () => {
+    let id = plan?.id ?? (slugify(name) || 'plan');
+    if (!plan) for (let i = 2; plans.some((p) => p.id === id); i++) id = `${slugify(name) || 'plan'}-${i}`;
+    const body = {
+      id,
+      name: name.trim(),
+      monthly: Math.round(price * 100),
+      feePct: Math.round(pct * 100) / 100,
+      feeFixed: plan?.feeFixed ?? 0,
+      sites: nSites,
+      seats: nSeats,
+      features: [...limitLines(nSites, nSeats), ...options.filter((x) => includes.includes(x))]
+    };
+    setBusy(true);
+    const ok = await run(() => api('PUT', `/hq/plans/${id}`, body), plan ? `${body.name} saved` : `${body.name} created`);
+    setBusy(false);
+    if (ok) onDone();
+  };
+  return (
+    <Modal
+      wide
+      title={plan ? `Edit ${plan.name}` : 'New plan'}
+      onClose={onClose}
+      foot={
+        <>
+          {problem && name && <span className="muted" style={{ marginRight: 'auto', fontSize: 13 }}>{problem}</span>}
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn kind="primary" busy={busy} disabled={!!problem} title={problem || undefined} onClick={save}>
+            {plan ? 'Save plan' : 'Create plan'}
+          </Btn>
+        </>
+      }
+    >
+      <div className="stack">
+        <div className="fgrid">
+          <Field label="Name">
+            <input className="in" value={name} maxLength={60} placeholder="e.g. Enterprise" onChange={(e) => setName(e.target.value)} autoFocus />
+          </Field>
+          <Field label="Monthly price">
+            <div className="affix">
+              <span>$</span>
+              <input className="in" inputMode="decimal" value={monthly} onChange={(e) => setMonthly(e.target.value)} aria-label="Monthly price" />
+            </div>
+          </Field>
+          <Field label="Platform fee per booking">
+            <div className="affix">
+              <input className="in" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} aria-label="Platform fee per booking" />
+              <span className="after">%</span>
+            </div>
+          </Field>
+          <Field
+            label={
+              <>
+                Annual discount <span className="tag">Planned</span>
+              </>
+            }
+          >
+            <div className="affix">
+              <input className="in" value="" placeholder="15" disabled aria-label="Annual discount" />
+              <span className="after">%</span>
+            </div>
+          </Field>
+          <Field label="Websites" hint="A number, or Unlimited">
+            <input className="in" value={sites} onChange={(e) => setSites(e.target.value)} />
+          </Field>
+          <Field label="Team seats" hint="A number, or Unlimited">
+            <input className="in" value={seats} onChange={(e) => setSeats(e.target.value)} />
+          </Field>
+        </div>
+        {plan && plan.accounts > 0 && (
+          <p className="notice">
+            {plural(plan.accounts, 'account')} {plan.accounts === 1 ? 'is' : 'are'} on {plan.name}. A new price is for new subscriptions; subscribers keep {money(plan.monthly)} a month until they change plan. A new fee applies to all of them from their next charge.
+          </p>
+        )}
+        <Field label="Includes" hint="Listed on the plan in Settings → Makana plan, after its limits.">
+          <div className="grid g2" style={{ gap: 8 }}>
+            {options.map((x) => (
+              <Check key={x} label={x} on={includes.includes(x)} onChange={(v) => setIncludes((l) => (v ? [...l, x] : l.filter((y) => y !== x)))} />
+            ))}
+          </div>
+        </Field>
+        <ToggleRow
+          title={
+            <>
+              Visible on the pricing page <span className="tag">Planned</span>
+            </>
+          }
+          sub="There’s no public pricing page yet. Today only Makana staff assign plans."
+          on={false}
+          onChange={() => {}}
+          disabled
+        />
+      </div>
+    </Modal>
+  );
+}
+
+/** A coupon staff can give from an account's Change plan (`POST /hq/coupons`, also made in Stripe Billing). */
+function CouponModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const run = useAction();
+  const [v, setV] = useState({ id: '', name: '', percentOff: '20', months: '3' });
+  const [busy, setBusy] = useState(false);
+  const set = (x: Partial<typeof v>) => setV((o) => ({ ...o, ...x }));
+  const pct = numIn(v.percentOff);
+  const months = numIn(v.months || '0');
+  const problem = !/^[A-Z0-9_-]{2,40}$/.test(v.id)
+    ? 'Use 2 to 40 letters, numbers, dashes or underscores for the code'
+    : !v.name.trim()
+      ? 'Give the coupon a name'
+      : !(pct >= 1 && pct <= 100)
+        ? 'Percent off is 1 to 100'
+        : !(Number.isInteger(months) && months >= 0 && months <= 36)
+          ? 'Months is 0 (forever) to 36'
+          : '';
+  return (
+    <Modal
+      title="New coupon"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn
+            kind="primary"
+            busy={busy}
+            disabled={!!problem}
+            title={problem || undefined}
+            onClick={async () => {
+              setBusy(true);
+              const ok = await run(() => api('POST', '/hq/coupons', { id: v.id, name: v.name.trim(), percentOff: pct, months }), `${v.id} created · in Stripe Billing`);
+              setBusy(false);
+              if (ok) onDone();
+            }}
+          >
+            Create coupon
+          </Btn>
+        </>
+      }
+    >
+      <div className="fgrid">
+        <Field label="Code">
+          <input className="in" value={v.id} maxLength={40} placeholder="SPRING20" onChange={(e) => set({ id: e.target.value.toUpperCase().replace(/\s/g, '') })} autoFocus />
+        </Field>
+        <Field label="Name">
+          <input className="in" value={v.name} maxLength={80} placeholder="Spring offer" onChange={(e) => set({ name: e.target.value })} />
+        </Field>
+        <Field label="Percent off">
+          <div className="affix">
+            <input className="in" inputMode="decimal" value={v.percentOff} onChange={(e) => set({ percentOff: e.target.value })} aria-label="Percent off" />
+            <span className="after">%</span>
+          </div>
+        </Field>
+        <Field label="For how many months" hint="0 is forever. A coupon given during the free trial starts with the first paid month.">
+          <input className="in" inputMode="numeric" value={v.months} onChange={(e) => set({ months: e.target.value })} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
 /** HQ pages that aren't built yet, each with its own issue. The API for them already exists. */
 const HQ_PLANNED: Record<string, [title: string, sub: string, icon: string, issue: number]> = {
-  '/hq/plans': ['Plans & fees', 'Makana’s plans, booking fees and coupons.', 'wallet', 14],
   '/hq/audit': ['Audit log', 'What Makana staff did, and when.', 'history', 15]
 };
 

@@ -127,7 +127,7 @@ The mockup marks the spots: one assistant panel that reads live data (sparkle bu
 
 ## Open questions
 
-- Pricing: the plans and fees in the mockup are placeholders.
+- Pricing: the plans and fees in the mockup are placeholders (Starter $49 / 2%, Growth $149 / 1.5%, Pro $399 / 1%). Staff can change them, add plans and set the fee rules in HQ → Plans & fees (#14) once the real numbers are decided.
 - SMS provider and number registration (A2P 10DLC in the US). Email is SendGrid.
 - Which languages and currencies are needed at launch.
 - Whether resellers can set their own retail price or must sell at the supplier's price.

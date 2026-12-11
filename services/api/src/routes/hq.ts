@@ -32,7 +32,7 @@ import { checkDomain } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { activeSessions, createTicket, endSession, hqAudit, ownerEmail, startSession } from '../support.ts';
 import { plansOf } from './settings.ts';
-import { dueWords, ensureConnected, onboardingUrls } from '../connect.ts';
+import { dueWords, ensureConnected, feeRules, MIN_FEE, onboardingUrls } from '../connect.ts';
 import { billingOf, changePlan, FIRST_MONTH_FREE, monthlyRevenue, setCoupon, startPlan, TRIAL_DAYS } from '../billing.ts';
 
 const NewAccount = z.object({
@@ -562,11 +562,12 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
   /* ---------- plans and the audit log ---------- */
 
   r.get('/hq/plans', async (c) => {
-    const [plans, stats, cfg, coupons] = await Promise.all([plansOf(p), accountStats(), p.db.get<Record<string, unknown>>('hqConfig/fees'), p.db.list<PlanCoupon>(P.coupons())]);
+    const [plans, stats, rules, coupons] = await Promise.all([plansOf(p), accountStats(), feeRules(p), p.db.list<PlanCoupon>(P.coupons())]);
     const on = (id: string) => stats.filter((a) => a.plan === id);
     return c.json({
       plans: plans.map((x) => ({ ...x, accounts: on(x.id).length, trials: on(x.id).filter((a) => a.billing === 'trialing').length, mrr: on(x.id).reduce((s, a) => s + a.mrr, 0) })),
-      rules: { resale: true, refundFee: true, minFee: false, ...(cfg ?? {}) },
+      rules,
+      minFee: MIN_FEE,
       trialDays: TRIAL_DAYS,
       coupons: coupons.filter((x) => x.active).map((x) => ({ ...x, accounts: stats.filter((a) => a.coupon === x.id).length }))
     });
@@ -588,18 +589,39 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     await hqAudit(p, me(c), `Removed coupon ${id}`);
     return c.json({ ok: true });
   });
+  /**
+   * Creates or changes a plan (HQ → Plans & fees). The first save copies the built-in plans into the database so
+   * they're all editable. A new price reaches Stripe Billing as a new Price the next time an account moves to the
+   * plan; subscribers keep the price they have. A new fee applies to every account on the plan from its next charge.
+   */
   r.put('/hq/plans/:id', async (c) => {
     const b = await body(c, Plan.omit({ accounts: true }));
-    if (b.id !== c.req.param('id')) throw badRequest('Plan id mismatch');
+    if (b.id !== c.req.param('id') || !/^[a-z0-9-]{1,40}$/.test(b.id)) throw badRequest('Plan id mismatch');
     const plans = await plansOf(p);
+    const before = plans.find((x) => x.id === b.id);
+    if (plans.some((x) => x.id !== b.id && x.name.trim().toLowerCase() === b.name.trim().toLowerCase())) throw conflict(`There’s already a plan called ${b.name}`);
     for (const x of plans) if (!(await p.db.get(P.plan(x.id)))) await p.db.set(P.plan(x.id), x);
     await p.db.set(P.plan(b.id), { ...b, accounts: 0 });
-    await hqAudit(p, me(c), `Saved plan ${b.name}`);
-    return c.json(b);
+    const usd = (n: number) => `$${(n / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+    const lim = (n: number) => (n >= 1000 ? 'unlimited' : String(n));
+    const changes = before
+      ? [
+          before.name !== b.name && `renamed from ${before.name}`,
+          before.monthly !== b.monthly && `${usd(before.monthly)} → ${usd(b.monthly)} a month`,
+          (before.feePct !== b.feePct || before.feeFixed !== b.feeFixed) && `fee ${before.feePct}% → ${b.feePct}%${b.feeFixed || before.feeFixed ? ` + ${usd(b.feeFixed)}` : ''}`,
+          before.sites !== b.sites && `websites ${lim(before.sites)} → ${lim(b.sites)}`,
+          before.seats !== b.seats && `seats ${lim(before.seats)} → ${lim(b.seats)}`
+        ].filter(Boolean)
+      : [`${usd(b.monthly)} a month`, `${b.feePct}% per booking`];
+    await hqAudit(p, me(c), `${before ? 'Changed' : 'Created'} plan ${b.name}${changes.length ? ` · ${changes.join(' · ')}` : ''}`);
+    return c.json(b, before ? 200 : 201);
   });
   r.put('/hq/fee-rules', async (c) => {
     const b = await body(c, z.object({ resale: z.boolean(), refundFee: z.boolean(), minFee: z.boolean() }));
+    const before = await feeRules(p);
     await p.db.set('hqConfig/fees', b);
+    const words: Record<keyof typeof b, string> = { resale: 'Platform fee on reseller sales', refundFee: 'Refund platform fee with full refunds', minFee: `Minimum fee per booking ($${(MIN_FEE / 100).toFixed(2)})` };
+    for (const k of Object.keys(words) as (keyof typeof b)[]) if (before[k] !== b[k]) await hqAudit(p, me(c), `Fee rule · ${words[k]} ${b[k] ? 'on' : 'off'}`);
     return c.json(b);
   });
   r.get('/hq/audit', async (c) => c.json(await p.db.list<AuditEntry>(P.hqAudits(), { orderBy: ['at', 'desc'], limit: 500 })));
