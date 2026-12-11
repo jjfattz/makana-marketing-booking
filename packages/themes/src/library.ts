@@ -13,7 +13,7 @@ export interface LibraryTheme {
 }
 
 export const LIBRARY: LibraryTheme[] = [
-  { id: 'harbor', name: 'Harbor', version: '2.4.0', description: 'Big photos, clear prices and a booking calendar beside every tour. Built for boat and water tours.' }
+  { id: 'harbor', name: 'Harbor', version: '2.5.0', description: 'Big photos, clear prices and a booking calendar beside every tour. Built for boat and water tours.' }
 ];
 
 const DIRS: Record<string, string> = { harbor: fileURLToPath(new URL('../harbor', import.meta.url)) };

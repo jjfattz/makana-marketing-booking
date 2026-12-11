@@ -1,4 +1,4 @@
-/* Harbor 2.4 · small enhancements. The site works without JavaScript. */
+/* Harbor 2.5 · small enhancements. The site works without JavaScript. */
 (() => {
   const toggle = document.querySelector('[data-menu-toggle]');
   const menu = document.querySelector('[data-mobile-menu]');

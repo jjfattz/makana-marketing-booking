@@ -1,4 +1,4 @@
-/* Harbor 2.4 · Makana's default theme.
+/* Harbor 2.5 · Makana's default theme.
    Colour schemes come from theme settings as .color-<id> classes with --bg, --text, --button, --button-text and --link.
    Put your own rules in custom.css; this file is replaced when the theme updates. */
 
@@ -190,7 +190,9 @@ textarea.input { height: auto; padding: 12px 14px; resize: vertical; }
 .booking--below .booking__widget { max-width: 440px; }
 .booking__about h3 { margin-top: 6px; }
 .booking__widget { position: sticky; top: 90px; padding: 18px; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 18px 40px -24px rgb(0 0 0 / .35); }
-makana-book { display: block; }
+.booking__widget--static { position: static; }
+makana-book, makana-calendar { display: block; }
+makana-calendar:defined > .book-fallback { display: none; }
 .book-price { font: 800 26px/1.1 var(--font-heading); }
 .book-price small { font: 500 14px var(--font-body); color: var(--muted); }
 .book-times { display: flex; align-items: center; gap: 6px; font-size: 14px; }

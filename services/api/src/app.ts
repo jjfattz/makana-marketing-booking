@@ -39,7 +39,9 @@ export function createApi(p: Platform, opts: { origins?: string[]; store?: Theme
   app.notFound((c) => c.json({ error: { message: 'Not found' } }, 404));
 
   app.use('*', secureHeaders({ crossOriginResourcePolicy: 'cross-origin', xFrameOptions: false, contentSecurityPolicy: undefined }));
-  app.use('/v1/*', cors({ origin: opts.origins ?? [p.config.dashboardUrl], allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], maxAge: 600 }));
+  const dashboardCors = cors({ origin: opts.origins ?? [p.config.dashboardUrl], allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], maxAge: 600 });
+  // Guest booking is called from customer websites on any domain; its routes set their own CORS headers.
+  app.use('/v1/*', (c, next) => (c.req.path.startsWith('/v1/book/') || c.req.path === '/v1/embed.js' ? next() : dashboardCors(c, next)));
   app.use('/v1/*', bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json({ error: { message: 'That upload is too large' } }, 413) }));
 
   app.use('/v1/*', async (c, next) => {

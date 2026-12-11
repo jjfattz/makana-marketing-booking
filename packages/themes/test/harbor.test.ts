@@ -49,6 +49,9 @@ test('Harbor renders every template without issues', async () => {
   assert.match(tour.html, /5:15 PM/);
   assert.match(tour.html, /"@type":"TouristTrip"/);
   assert.match(tour.html, /Is parking available\?/);
+  assert.match(tour.html, /<makana-calendar tour="sunset" label="Check availability">/);
+  const withScript = await new ThemeRenderer(text, data, { assetUrl: (p) => `/${p}`, componentsUrl: 'https://api.test/v1/embed.js?account=a&site=s' }).renderPage(cases[2]);
+  assert.match(withScript.html, /<script src="https:\/\/api.test\/v1\/embed.js\?account=a&amp;site=s" async><\/script>/);
   const home = await r.renderPage(cases[0]);
   assert.match(home.html, /href="\/activities\/snorkel-tours"/);
   assert.match(home.html, /class="color-brand|color-brand/);

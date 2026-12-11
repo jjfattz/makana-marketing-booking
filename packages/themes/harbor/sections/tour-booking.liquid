@@ -10,15 +10,15 @@
         </ul>
       {%- endif -%}
     </div>
-    <aside class="booking__widget card" id="book">
-      <makana-book tour="{{ tour.id }}" site="{{ site.id }}" label="{{ section.settings.button_label | escape }}">
+    <aside class="booking__widget card{% unless section.settings.sticky %} booking__widget--static{% endunless %}" id="book">
+      <makana-calendar tour="{{ tour.id }}" label="{{ section.settings.button_label | escape }}"{% unless section.settings.show_prices %} prices="false"{% endunless %}{% unless section.settings.show_seats %} seats="false"{% endunless %}>
         <div class="book-fallback stack">
           <div class="book-price">{{ tour.price | money }} <small>{% if tour.price_unit == 'group' %}{{ 'general.per_group' | t }}{% else %}{{ 'general.per_person' | t }}{% endif %}</small></div>
           {%- if tour.times_label.size > 0 %}<p class="book-times">{% render 'icon', name: 'clock' %} {{ 'tours.departs' | t }} {{ tour.times_label | join: ' · ' }}</p>{% endif -%}
           <a class="button button--wide" href="{{ tour.url }}#book">{{ section.settings.button_label | escape }}</a>
           <small class="book-note">{{ 'booking.reserve_note' | t }}</small>
         </div>
-      </makana-book>
+      </makana-calendar>
     </aside>
   </div>
 </div>
@@ -41,6 +41,24 @@
       "id": "button_label",
       "label": "Button label",
       "default": "Check availability"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_prices",
+      "label": "Show prices on dates",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "show_seats",
+      "label": "Show seats left",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "sticky",
+      "label": "Keep the calendar in view when scrolling",
+      "default": true
     },
     {
       "type": "select",

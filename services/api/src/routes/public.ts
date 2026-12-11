@@ -8,11 +8,12 @@ import { AccessRequest, dayIn, newId, nowIso, type Account, type Category, type 
 import { clientIp, contentTypeFor, type Platform } from '@makana/platform';
 import { ThemeRenderer, categoryUrl, tourUrl } from '@makana/themes';
 import { P, badRequest, notFound, readToken } from '../lib.ts';
-import { siteData } from '../sites.ts';
+import { componentsUrl, siteData } from '../sites.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { assetToken } from './themes.ts';
 import { checkRequest } from './hq.ts';
 import { payRoutes } from './pay.ts';
+import { bookRoutes } from './book.ts';
 
 type Tok = { a: string; s: string; t: string; k: string };
 
@@ -38,6 +39,7 @@ export function publicRoutes(p: Platform, store: ThemeStore) {
   const requestLimit = limiter(5, 60 * 60_000);
   const visitLimit = limiter(120, 60_000);
   r.route('/', payRoutes(p));
+  r.route('/', bookRoutes(p));
 
   /** Theme files for previews: /v1/theme-assets/<token>/assets/theme.css */
   r.get('/v1/theme-assets/:token/*', async (c) => {
@@ -70,7 +72,11 @@ export function publicRoutes(p: Platform, store: ThemeStore) {
     const [{ files }, data] = await Promise.all([store.load(tok.a, theme as Theme), siteData(p, account as Account, site as Site)]);
     const base = `/preview/${c.req.param('token')}`;
     const at = assetToken(p, tok.a, tok.s, tok.t, 7 * 86400);
-    const renderer = new ThemeRenderer(files, data, { assetUrl: (x) => `${p.config.apiUrl}/v1/theme-assets/${at}/${x}?r=${(theme as Theme).rev}` });
+    const renderer = new ThemeRenderer(files, data, {
+      assetUrl: (x) => `${p.config.apiUrl}/v1/theme-assets/${at}/${x}?r=${(theme as Theme).rev}`,
+      // Booking components show live availability; checkout stays off in previews.
+      componentsUrl: componentsUrl(p, tok.a, tok.s, true)
+    });
     let req: Parameters<ThemeRenderer['renderPage']>[0] | null = null;
     const pg = data.pages.find((x: Page) => x.path === norm);
     if (pg) req = { template: pg.template, path: norm, page: pg };

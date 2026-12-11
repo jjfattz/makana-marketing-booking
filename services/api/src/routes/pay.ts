@@ -9,7 +9,7 @@ import { P, readToken } from '../lib.ts';
 import { chargeCard, guestWords, manageKey, markPaid, maskCard, settingsOf } from '../booking.ts';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const deviceOf = (ua: string) => (/iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /android/i.test(ua) ? 'Android' : /mac os/i.test(ua) ? 'Mac' : /windows/i.test(ua) ? 'Windows' : 'Browser');
+export const deviceOf = (ua: string) => (/iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /android/i.test(ua) ? 'Android' : /mac os/i.test(ua) ? 'Mac' : /windows/i.test(ua) ? 'Windows' : 'Browser');
 
 function shell(title: string, body: string, extra = '') {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title>
@@ -111,7 +111,7 @@ export function payRoutes(p: Platform) {
         var h=document.getElementById('hold');
         if(h){var u=Date.parse(h.dataset.until);var t=setInterval(function(){var s=Math.max(0,Math.round((u-Date.now())/1000));document.getElementById('left').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');if(!s){clearInterval(t);h.textContent='Your seat hold ended. You can still pay if seats are available.';}},1000);}
         var f=document.getElementById('f'),b=document.getElementById('b'),err=document.getElementById('err');
-        ${stripe ? `var st=Stripe(${JSON.stringify(pk)});var el=st.elements().create('card',{hidePostalCode:false});el.mount('#card-el');` : ''}
+        ${stripe ? `var st=Stripe(${JSON.stringify(pk)}${settings.payments.accountId ? `,{stripeAccount:${JSON.stringify(settings.payments.accountId)}}` : ''});var el=st.elements().create('card',{hidePostalCode:false});el.mount('#card-el');` : ''}
         f.addEventListener('submit',async function(e){e.preventDefault();err.textContent='';b.disabled=true;b.textContent='Processing…';
           try{
             var payload;

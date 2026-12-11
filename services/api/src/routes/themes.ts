@@ -22,7 +22,7 @@ import {
   type TemplateJson
 } from '@makana/themes';
 import { P, HttpError, body, badRequest, need, notFound, signToken, withAccount, type Env } from '../lib.ts';
-import { publishSite, siteData } from '../sites.ts';
+import { componentsUrl, publishSite, siteData } from '../sites.ts';
 import type { ThemeStore } from '../theme-store.ts';
 
 const TemplateBody = z.object({ json: z.record(z.string(), z.unknown()), rev: z.number().int().optional() });
@@ -397,6 +397,8 @@ export function themeRoutes(p: Platform, store: ThemeStore) {
     const tok = assetToken(p, a, s, t);
     const r2 = new ThemeRenderer(files, data, {
       designMode: true,
+      // Live availability in the preview; checkout is off there.
+      componentsUrl: componentsUrl(p, a, s, true),
       assetUrl: (path) => (path === 'assets/custom.css' && b.css != null ? `data:text/css;base64,${Buffer.from(b.css).toString('base64')}` : `${p.config.apiUrl}/v1/theme-assets/${tok}/${path}?r=${theme.rev}`)
     });
     const kind = b.template.split('.')[0];
