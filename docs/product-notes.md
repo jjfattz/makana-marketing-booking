@@ -36,7 +36,8 @@ Still to do before launch (#31):
 
 The logo, chosen by the owner on 2026-12-11: a gold crown with a white hibiscus inside its centre peak and a teal
 wave under it, over **MAKANA** in navy capitals and **MARKETING** in spaced small capitals between two gold rules.
-The dashboard shows the crown alone in small spots and the whole lockup on the sign-in and request-access pages
+The dashboard shows the crown with the white MAKANA MARKETING wordmark beside it in the open sidebar, the crown
+alone in small spots, and the whole lockup on the sign-in and request-access pages
 (see "The Makana logo" in `docs/build-plan.md`). The product is still called Makana in the dashboard's wording.
 The designer's file is `docs/brand/makana-logo-source.png`. Still wanted from the designer: an SVG, and a square
 crown-only version for app icons.

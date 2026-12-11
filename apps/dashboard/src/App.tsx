@@ -330,9 +330,8 @@ function Shell({ children, hq }: { children: ReactNode; hq?: boolean }) {
           <div className="side-head">
             <Link to={hq ? '/hq' : base || '/'} cls="brand">
               <Logo />
-              <span className="brand-name fade">
-                Makana<small>{hq ? 'Platform admin' : 'Booking & sites'}</small>
-              </span>
+              {/* the white wordmark replaces the "Makana" text; it fades out with the labels when the sidebar is a rail */}
+              <img className="brand-word fade" src="/brand/makana-wordmark-white.png" alt="Makana" draggable={false} />
             </Link>
             <button className="pin-btn fade hide-touch" type="button" onClick={toggleRail} title={`${rail ? 'Keep sidebar open' : 'Collapse sidebar'} ( [ )`} aria-label={rail ? 'Keep sidebar open' : 'Collapse sidebar'}>
               <Icon n={rail ? 'pin' : 'collapse'} />

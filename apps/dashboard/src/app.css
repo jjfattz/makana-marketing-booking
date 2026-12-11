@@ -76,6 +76,8 @@ code { overflow-wrap: anywhere; }
 .brand { display: flex; align-items: center; gap: 13px; padding: 2px 9px; flex: 1; white-space: nowrap; }
 .brand-name { font-family: var(--display); font-weight: 800; font-size: 19px; letter-spacing: -.02em; }
 .brand-name small { display: block; font: 500 13px var(--font); color: var(--muted); letter-spacing: 0; }
+/* the sidebar's white MAKANA MARKETING wordmark (brand/makana-wordmark-white.png), next to the crown */
+.brand-word { display: block; width: 150px; height: auto; flex: none; }
 /* the crown mark (brand/makana-mark.png, transparent) sits straight on the page; small tiles give it a background */
 .logo { width: 38px; height: 38px; border-radius: 9px; display: grid; place-items: center; flex: none; }
 .logo img { width: 100%; height: auto; display: block; }
