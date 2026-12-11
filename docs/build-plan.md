@@ -41,8 +41,8 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Scheduled jobs (`services/api/src/jobs.ts`) | 24 h and 2 h reminders, thank-you emails, expired payment-link alerts, daily summaries, webhook retries. Cloud Scheduler every 5 min in production; every minute in `npm run dev` |
 | Alerts | Per-teammate rules for dashboard, email and text (quiet hours respected). Raised for: new booking, booking over $500, cancellation/refund, departure 90% full, payment link expired, website publish failed |
 | Taxes | Rates can apply to all tours or only chosen tours (those tours use their own rate instead); mixed orders tax each line at its own rate |
-| Onboarding | Request access form, welcome checklist |
-| Makana HQ | **Only the Accounts page is built** (`apps/dashboard/src/pages/Hq.tsx`), and it has bugs. The API for the other pages exists |
+| Onboarding | Request access form (linked from the sign-in page), review and approval in Makana HQ, welcome checklist |
+| Makana HQ | **Access requests and Accounts are built** (`apps/dashboard/src/pages/Hq.tsx`). Requests: Open / Approved / All, the request drawer (checks, plan, free address, internal note), Ask for info, Decline, and Approve, which shows what each provisioning step actually did. Accounts still has bugs (#10). The API for the other pages exists |
 | Deployment | `infra/` validated, never applied. Includes the Cloud Scheduler job and gateway routes for `/pay/*` and `/b/*` |
 
 ## What's left, in order
@@ -58,8 +58,8 @@ editor (checked earlier).
 
 ### Beta blockers
 1. ~~Apply discounts to orders~~ Done (#3). The website checkout still needs its promo code and gift card fields (#5).
-2. **HQ Access requests page**: new businesses can request access but nobody can approve them in the UI. Also adds
-   the "Request access" link to the sign-in page. #4
+2. ~~HQ Access requests page~~ Done (#4). Creating a Stripe connected account during approval waits on #6 and
+   shows as "Planned" in the provisioning dialog.
 3. **Guest booking on customer websites**: `<makana-calendar>` / `<makana-book>`, public availability, holds, Stripe
    Elements checkout through `placeOrder`. #5
 4. **Stripe Connect Express for real**: onboarding, platform fee, resale transfers, payout webhooks. #6
@@ -71,7 +71,8 @@ editor (checked earlier).
 ### Makana HQ (staff)
 8. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
 9. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
-   these already exists in `services/api/src/routes/hq.ts`; today every HQ route shows the Accounts page.
+   these already exists in `services/api/src/routes/hq.ts`; today these routes show the Accounts page. The
+   "Create account manually" drawer and provisioning dialog in `Hq.tsx` are shared by Accounts and Access requests.
 
 ### Websites
 10. Websites list: the mockup's preview cards. #16
@@ -96,6 +97,8 @@ editor (checked earlier).
 ```sh
 npm run dev   # with the sample data from npm run seed
 SHOTS='[["dash-orders","dash:/orders"],["mock-orders","mock:#orders"]]' node scripts/compare/cdp.mjs scripts/compare/shoot.mjs
+# Makana HQ pages: sign in as staff and use the /hq path as it is
+WHO=jordan@makana.example SHOTS='[["dash-req","dash:/hq/requests"],["mock-req","mock:#hq-requests"]]' node scripts/compare/cdp.mjs scripts/compare/shoot.mjs
 ```
 
 Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full-page shot. Needs Google Chrome (set
@@ -147,4 +150,9 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   (`order.giftcards`). Cards are checked, the card charged for the rest, then the balances taken in one transaction;
   a failure undoes the steps before it. Refunds go back to the card or cash first and the rest back onto the gift
   cards. Turning off Gift cards in Settings → Payments stops redeeming them.
+- **Account provisioning reports each step.** `createAccount` (`services/api/src/routes/hq.ts`) returns what each step
+  did (`done`, `failed`, `skipped` or `planned`), and HQ shows exactly that. Only creating the workspace can fail the
+  whole call; a website or email that fails leaves a working account. Approving a request checks the free address
+  first, so a taken one creates nothing. Account handles taken from a business name get a number added. Opening a
+  New request in HQ moves it to In review.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

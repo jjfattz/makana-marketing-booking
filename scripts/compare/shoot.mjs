@@ -4,6 +4,7 @@
  *   SHOTS='[["dash-tours","dash:/tours"],["mock-tours","mock:#tours"],["dash-team","dash:/settings/team",null,true]]' \
  *     node scripts/compare/cdp.mjs scripts/compare/shoot.mjs
  * Each entry: [file name, "dash:<path inside the account>" or "mock:#<mockup route>", optional JS to run first, full page?].
+ * Makana HQ paths ("dash:/hq/requests") are used as they are; sign in as staff with WHO=jordan@makana.example.
  * Pictures go to .compare/ (ignored by git).
  */
 import { mkdirSync } from 'node:fs';
@@ -26,13 +27,15 @@ export default async (b) => {
       const code = await b.eval(`return document.querySelector('.sample-note b').textContent`);
       await b.type('.otp input', code);
     }
-    await b.waitFor(`document.querySelector('.side') && location.pathname.startsWith('/a/')`, 15000);
-    base = await b.eval(`return location.pathname.match(/^\\/a\\/[^/]+/)[0]`);
+    await b.waitFor(`document.querySelector('.side') && /^\\/(a\\/|hq)/.test(location.pathname)`, 15000);
+    base = await b.eval(`return location.pathname.match(/^\\/a\\/[^/]+/)?.[0] ?? ''`);
   };
   for (const [name, where, js, full] of shots) {
     if (where.startsWith('dash:')) {
-      if (!base) await login();
-      await b.go(`http://localhost:5173${base}${where.slice(5)}`);
+      if (base == null) await login();
+      // Makana HQ pages (staff, WHO=jordan@makana.example) live outside any account.
+      const path = where.slice(5);
+      await b.go(`http://localhost:5173${path.startsWith('/hq') ? '' : base}${path}`);
       await b.sleep(1800);
     } else {
       await b.go(`${MOCK}${where.slice(5)}`);

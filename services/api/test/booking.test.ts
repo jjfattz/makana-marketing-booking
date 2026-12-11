@@ -309,8 +309,28 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   const r = reqs.json.find((x: any) => x.business === 'Hanalei Bay Paddle Co.');
   assert.equal(r.status, 'new');
   assert.equal(r.checks.website, false, 'reserved .example domains are never fetched');
+  assert.equal(r.checks.phone, true);
+  const reviewed = await call('PATCH', `/v1/hq/requests/${r.id}`, staff, { status: 'review' });
+  assert.equal(reviewed.json.status, 'review');
+  assert.equal(reviewed.json.checks.phone, true, 'changing the status keeps the checks');
+  const marked = await call('PATCH', `/v1/hq/requests/${r.id}`, staff, { checks: { ...r.checks, business: true }, note: 'Found in the registry' });
+  assert.deepEqual([marked.json.checks.business, marked.json.checks.phone, marked.json.status, marked.json.note], [true, true, 'review', 'Found in the registry']);
+  assert.equal((await call('POST', `${A}/sites`, owner, { name: 'Kai', handle: 'kai-ocean' })).status, 201);
+  const before = (await call('GET', '/v1/hq/accounts', staff)).json.length;
+  const taken = await call('POST', `/v1/hq/requests/${r.id}/approve`, staff, { plan: 'growth', siteHandle: 'kai-ocean' });
+  assert.equal(taken.status, 409, 'a taken free address is refused before anything is created');
+  assert.equal((await call('GET', '/v1/hq/accounts', staff)).json.length, before);
+  assert.equal((await call('POST', `/v1/hq/requests/${r.id}/approve`, staff, { plan: 'nope', siteHandle: 'hanalei-bay-paddle' })).status, 400, 'unknown plans are refused');
   const ok = await call('POST', `/v1/hq/requests/${r.id}/approve`, staff, { plan: 'growth', siteHandle: 'hanalei-bay-paddle' });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.equal(ok.json.request.status, 'approved');
+  assert.equal(ok.json.request.accountId, ok.json.account.id);
+  assert.deepEqual(
+    ok.json.steps.map((s: any) => `${s.key}:${s.state}`),
+    ['workspace:done', 'payments:planned', 'website:done', 'content:done', 'invite:done'],
+    'the dialog shows what provisioning actually did; Stripe Connect is planned'
+  );
+  assert.match(ok.json.steps[2].detail, /hanalei-bay-paddle\./);
   const kanoa = await token('kanoa@hanalei.example');
   const me = await call('GET', '/v1/me', kanoa);
   assert.equal(me.json.accounts[0].name, 'Hanalei Bay Paddle Co.');
@@ -321,8 +341,22 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   assert.equal(sites.json[0].handle, 'hanalei-bay-paddle');
   assert.ok(p.mailer.sent.some((m) => m.to === 'kanoa@hanalei.example' && /ready/.test(m.subject)));
   assert.equal((await call('POST', `/v1/hq/requests/${r.id}/approve`, staff, { siteHandle: 'again' })).status, 400, 'approving twice is refused');
+  assert.equal((await call('POST', `/v1/hq/requests/${r.id}/decline`, staff, {})).status, 400, 'an approved request can’t be declined');
+  assert.equal((await call('POST', `/v1/hq/requests/${r.id}/ask`, staff, { message: 'Hi' })).status, 400);
+
+  // A second business with the same name gets its own handle instead of failing.
+  await call('POST', '/v1/request-access', '', { business: 'Hanalei Bay Paddle Co.', name: 'Ana Kealoha', email: 'ana@hanalei2.example', type: 'operator' });
+  const twin = (await call('GET', '/v1/hq/requests', staff)).json.find((x: any) => x.email === 'ana@hanalei2.example');
+  const asked = await call('POST', `/v1/hq/requests/${twin.id}/ask`, staff, { message: 'What tours do you run?' });
+  assert.equal(asked.status, 200);
+  assert.ok(p.mailer.sent.some((m) => m.to === 'ana@hanalei2.example' && /What tours/.test(m.text)));
+  assert.equal((await call('GET', '/v1/hq/nav', staff)).json.requests, 1, 'needs-info requests still count as open');
+  const two = await call('POST', `/v1/hq/requests/${twin.id}/approve`, staff, { plan: 'starter', siteHandle: 'hanalei-two' });
+  assert.equal(two.status, 200, JSON.stringify(two.json));
+  assert.notEqual(two.json.account.handle, ok.json.account.handle);
+  assert.equal((await call('GET', '/v1/hq/nav', staff)).json.requests, 0);
   const hq = await call('GET', '/v1/hq/overview', staff);
-  assert.equal(hq.json.accounts, 2);
+  assert.equal(hq.json.accounts, 3);
 });
 
 /* ---------- discounts and gift cards ---------- */

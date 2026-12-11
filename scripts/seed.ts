@@ -757,7 +757,7 @@ const OTHERS: [string, string, 'operator' | 'reseller' | 'both', string, string,
 ];
 const otherIds: Record<string, string> = {};
 for (const [name, handle, kind, plan, ownerName, email, stripe, since, siteHandle] of OTHERS) {
-  const acct = await createAccount(p, null, { name, handle, kind, plan, ownerEmail: email, ownerName, invite: false }, 'seed');
+  const { account: acct } = await createAccount(p, null, { name, handle, kind, plan, ownerEmail: email, ownerName, invite: false }, 'seed');
   otherIds[name] = acct.id;
   await p.db.update(P.account(acct.id), { createdAt: `${since}T19:00:00.000Z` });
   const st = await booking.settingsOf(p, acct.id);
@@ -778,23 +778,24 @@ for (const [name, handle, kind, plan, ownerName, email, stripe, since, siteHandl
 }
 
 const REQUESTS = [
-  { business: 'Hanalei Bay Paddle Co.', name: 'Kanoa Medeiros', email: 'kanoa@hanaleipaddle.example', phone: '(808) 555-0108', type: 'operator', location: 'Kauaʻi, HI', website: 'hanaleipaddle.example', volume: '400–1,000 bookings / month', current: 'Spreadsheets and phone', sells: 'Kayak tours, SUP rentals', m: 35, status: 'new', checks: { website: true, email: true, phone: true, business: false } },
-  { business: 'Big Island Lava Treks', name: 'Renee Castillo', email: 'renee@lavatreks.example', phone: '(808) 555-0167', type: 'operator', location: 'Hilo, HI', website: 'lavatreks.example', volume: '1,000+ bookings / month', current: 'Another booking platform', sells: 'Guided hikes, helicopter add-ons', m: 190, status: 'review', checks: { website: true, email: true, phone: true, business: true } },
-  { business: 'Waikiki Activity Hub', name: 'Sam Pereira', email: 'sam@waikikihub.example', phone: '(808) 555-0122', type: 'reseller', location: 'Honolulu, HI', website: 'waikikihub.example', volume: '1,000+ bookings / month', current: 'Custom website plugin', sells: 'Resells 60+ local tours', m: 600, status: 'new', checks: { website: true, email: false, phone: true, business: true } },
-  { business: 'Maui Sunrise Cycles', name: 'Ellie Tran', email: 'ellie@example.com', phone: '(808) 555-0181', type: 'both', location: 'Kula, HI', website: '', volume: 'Under 100 bookings / month', current: 'Nothing yet', sells: 'Haleakalā bike descents', m: 1500, status: 'info', checks: { website: false, email: false, phone: true, business: false } },
-  { business: 'Kauai Sea Caves Charters', name: 'Leo Fontaine', email: 'leo@seacaves.example', phone: '(808) 555-0144', type: 'operator', location: 'Port Allen, HI', website: 'seacaves.example', volume: '100–400 bookings / month', current: 'Another booking platform', sells: 'Nā Pali boat tours', m: 4100, status: 'approved', checks: { website: true, email: true, phone: true, business: true } }
+  { business: 'Hanalei Bay Paddle Co.', name: 'Kanoa Medeiros', email: 'kanoa@hanaleipaddle.example', phone: '(808) 555-0108', type: 'operator', location: 'Kauaʻi, HI', website: 'hanaleipaddle.example', volume: '400–1,000 bookings / month', current: 'Spreadsheets and phone', sells: 'Kayak tours, SUP rentals', note: '', m: 35, status: 'new', checks: { website: true, email: true, phone: true, business: false } },
+  { business: 'Big Island Lava Treks', name: 'Renee Castillo', email: 'renee@lavatreks.example', phone: '(808) 555-0167', type: 'operator', location: 'Hilo, HI', website: 'lavatreks.example', volume: '1,000+ bookings / month', current: 'Another booking platform', sells: 'Guided hikes, helicopter add-ons', note: 'Called Renee. Moving 3 guides over from their current platform in January.', m: 190, status: 'review', checks: { website: true, email: true, phone: true, business: true } },
+  { business: 'Waikiki Activity Hub', name: 'Sam Pereira', email: 'sam@waikikihub.example', phone: '(808) 555-0122', type: 'reseller', location: 'Honolulu, HI', website: 'waikikihub.example', volume: '1,000+ bookings / month', current: 'Custom website plugin', sells: 'Resells 60+ local tours', note: '', m: 600, status: 'new', checks: { website: true, email: false, phone: true, business: true } },
+  { business: 'Maui Sunrise Cycles', name: 'Ellie Tran', email: 'ellie@example.com', phone: '(808) 555-0181', type: 'both', location: 'Kula, HI', website: '', volume: 'Under 100 bookings / month', current: 'Nothing yet', sells: 'Haleakalā bike descents', note: 'No website yet. Asked what they sell today and where.', m: 1500, status: 'info', checks: { website: false, email: false, phone: true, business: false } },
+  { business: 'Kauai Sea Caves Charters', name: 'Leo Fontaine', email: 'leo@seacaves.example', phone: '(808) 555-0144', type: 'operator', location: 'Port Allen, HI', website: 'seacaves.example', volume: '100–400 bookings / month', current: 'Another booking platform', sells: 'Nā Pali boat tours', note: '', m: 4100, status: 'approved', checks: { website: true, email: true, phone: true, business: true } },
+  { business: 'Paradise Party Bus', name: 'Troy Akana', email: 'troy@gmail.example', phone: '555-01', type: 'operator', location: 'Honolulu, HI', website: '', volume: 'Under 100 bookings / month', current: 'Spreadsheets and phone', sells: 'Party bus rentals', note: 'Declined: vehicle rentals, not tours or activities.', m: 2900, status: 'declined', checks: { website: false, email: false, phone: false, business: false } }
 ] as const;
 for (const r of REQUESTS) {
   const { m, ...rest } = r;
   const id = newId(10);
   let accountId = '';
   if (r.status === 'approved') {
-    const acct = await createAccount(p, null, { name: r.business, handle: 'sea-caves', kind: 'operator', plan: 'starter', ownerEmail: r.email, ownerName: r.name, invite: false }, 'seed');
+    const { account: acct } = await createAccount(p, null, { name: r.business, handle: 'sea-caves', kind: 'operator', plan: 'starter', ownerEmail: r.email, ownerName: r.name, invite: false }, 'seed');
     accountId = acct.id;
     await p.db.update(P.account(acct.id), { createdAt: ago(m - 30) });
     await p.db.set(P.settings(acct.id), { ...(await booking.settingsOf(p, acct.id)), payments: { ...(await booking.settingsOf(p, acct.id)).payments, status: 'pending' } });
   }
-  await p.db.set(P.request(id), { id, ...rest, checks: { ...rest.checks }, note: '', accountId, createdAt: ago(m), updatedAt: ago(Math.max(0, m - 20)) });
+  await p.db.set(P.request(id), { id, ...rest, checks: { ...rest.checks }, accountId, createdAt: ago(m), updatedAt: ago(Math.max(0, m - 20)) });
 }
 
 const TICKETS: [number, string, string, SupportTicket['priority'], SupportTicket['status'], string, number, string][] = [

@@ -39,30 +39,68 @@ const NewAccount = z.object({
   plan: z.string().default('starter'),
   timezone: z.string().default('Pacific/Honolulu'),
   invite: z.boolean().default(true),
-  siteHandle: z.string().optional()
+  /** A free address for the first website. Without one, `site: true` picks a free address from the name. */
+  siteHandle: z.string().optional(),
+  site: z.boolean().default(false)
 });
 
-/** Creates an account with its owner and starter content. Used by HQ and the seed script. */
-export async function createAccount(p: Platform, store: ThemeStore | null, b: z.input<typeof NewAccount>, by: string) {
+/** One provisioning step as it actually ran, for the "Creating …" dialog in HQ. */
+export interface ProvisionStep {
+  key: 'workspace' | 'payments' | 'website' | 'content' | 'invite';
+  title: string;
+  detail: string;
+  state: 'done' | 'failed' | 'skipped' | 'planned';
+}
+
+/**
+ * Creates an account with its owner, starter content and (optionally) a website on a free address, and says what
+ * each step did. Only the workspace step can fail the whole call; a failed website or email leaves a working account
+ * and is reported as a failed step. Used by HQ and the seed script.
+ */
+export async function createAccount(p: Platform, store: ThemeStore | null, b: z.input<typeof NewAccount>, by: string): Promise<{ account: Account; steps: ProvisionStep[] }> {
   const x = NewAccount.parse(b);
-  const handle = slugify(x.handle || x.name).slice(0, 40);
-  if (handle.length < 2) throw badRequest('Choose a longer handle');
   const id = newId(12);
-  try {
-    await p.db.create(P.accountHandle(handle), { accountId: id });
-  } catch {
-    throw conflict(`The handle ${handle} is taken`);
+  const wanted = slugify(x.handle || x.name).slice(0, 40);
+  if (wanted.length < 2) throw badRequest('Choose a longer handle');
+  // A handle staff typed must be free; one taken from the business name gets a number added instead.
+  let handle = '';
+  for (let i = 0; i < (x.handle ? 1 : 20) && !handle; i++) {
+    const h = i ? `${wanted.slice(0, 36)}-${i + 1}` : wanted;
+    try {
+      await p.db.create(P.accountHandle(h), { accountId: id });
+      handle = h;
+    } catch {
+      /* taken */
+    }
   }
+  if (!handle) throw conflict(`The handle ${wanted} is taken`);
   const account: Account = { id, name: x.name, handle, kind: x.kind, status: 'active', plan: x.plan, timezone: x.timezone, currency: 'USD', locale: 'en-US', contactEmail: x.ownerEmail, createdAt: nowIso(), updatedAt: nowIso() };
   await p.db.set(P.account(id), account);
   await provisionAccount(p, id, x.name, x.ownerEmail);
   const owner = await addMember(p, id, x.ownerEmail, x.ownerName, 'owner');
-  if (store && x.siteHandle) await createSite(p, store, account, { name: x.name, handle: x.siteHandle }, by).catch(() => undefined);
-  if (x.invite)
-    await p.mailer
-      .send({ to: owner.email, subject: `Your Makana account for ${x.name} is ready`, text: `Aloha${x.ownerName ? ` ${x.ownerName.split(' ')[0]}` : ''},\n\nYour Makana workspace for ${x.name} is ready. Sign in with this email address at ${p.config.dashboardUrl}. We'll email you a 6-digit code; there's no password.\n\nMahalo,\nMakana`, category: 'welcome' })
-      .catch(() => undefined);
-  return account;
+  const who = owner.name || owner.email;
+  const steps: ProvisionStep[] = [
+    { key: 'workspace', title: 'Create workspace', detail: `Account record, default roles, owner seat for ${who}`, state: 'done' },
+    { key: 'payments', title: 'Create Stripe connected account', detail: 'For now the owner connects Stripe from Settings → Payments', state: 'planned' }
+  ];
+  if (store && (x.siteHandle || x.site)) {
+    try {
+      const site = await createSite(p, store, account, { name: x.name, handle: x.siteHandle || undefined }, by);
+      steps.push({ key: 'website', title: 'Create website', detail: `Free address ${site.domains[0]?.host ?? ''} with the Harbor theme, as a draft`, state: 'done' });
+    } catch (e) {
+      steps.push({ key: 'website', title: 'Create website', detail: `${(e as Error).message} Add one from the account’s Websites page.`, state: 'failed' });
+    }
+  } else steps.push({ key: 'website', title: 'Create website', detail: 'No free address chosen. Add one from the account’s Websites page.', state: 'skipped' });
+  steps.push({ key: 'content', title: 'Load starter content', detail: 'Email & SMS messages, Hawaii GET tax rate, cancellation policies and waivers', state: 'done' });
+  if (x.invite) {
+    try {
+      await p.mailer.send({ to: owner.email, subject: `Your Makana account for ${x.name} is ready`, text: `Aloha${x.ownerName ? ` ${x.ownerName.split(' ')[0]}` : ''},\n\nYour Makana workspace for ${x.name} is ready. Sign in with this email address at ${p.config.dashboardUrl}. We'll email you a 6-digit code; there's no password.\n\nMahalo,\nMakana`, category: 'welcome' });
+      steps.push({ key: 'invite', title: `Email ${who} how to sign in`, detail: owner.email, state: 'done' });
+    } catch (e) {
+      steps.push({ key: 'invite', title: `Email ${who} how to sign in`, detail: `${(e as Error).message}. Resend it from Accounts.`, state: 'failed' });
+    }
+  } else steps.push({ key: 'invite', title: `Email ${who} how to sign in`, detail: 'Not sent. You can send it later from Accounts.', state: 'skipped' });
+  return { account, steps };
 }
 
 export async function hqAudit(p: Platform, who: string, what: string) {
@@ -194,8 +232,9 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
   /* ---------- access requests ---------- */
 
   r.get('/hq/requests', async (c) => c.json((await p.db.list<AccessRequest>(P.requests())).sort((x, y) => y.createdAt.localeCompare(x.createdAt))));
+  // Checks are spelled out: the stored schema's default would turn a missing `checks` into all-false.
   r.patch('/hq/requests/:id', async (c) => {
-    const b = await body(c, z.object({ status: z.enum(['new', 'review', 'info', 'approved', 'declined']).optional(), note: z.string().max(2000).optional(), checks: AccessRequest.shape.checks.optional() }));
+    const b = await body(c, z.object({ status: z.enum(['new', 'review', 'info', 'approved', 'declined']).optional(), note: z.string().max(2000).optional(), checks: z.object({ website: z.boolean(), email: z.boolean(), phone: z.boolean(), business: z.boolean() }).optional() }));
     const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
     if (!cur) throw notFound('Request not found');
     const next = { ...cur, ...b, updatedAt: nowIso() };
@@ -206,6 +245,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     const b = await body(c, z.object({ message: z.string().trim().min(1).max(4000) }));
     const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
     if (!cur) throw notFound('Request not found');
+    if (cur.status === 'approved') throw badRequest('This request is already approved');
     await p.mailer.send({ to: cur.email, subject: 'A question about your Makana request', text: `${b.message}\n\nReply to this email and we'll pick it up.\n\nMakana`, category: 'request-info' });
     await p.db.set(P.request(cur.id), { ...cur, status: 'info', updatedAt: nowIso() });
     await hqAudit(p, me(c), `Asked ${cur.business} for more information`);
@@ -215,6 +255,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     const b = await body(c, z.object({ reason: z.string().max(300).default(''), email: z.boolean().default(true) }));
     const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
     if (!cur) throw notFound('Request not found');
+    if (cur.status === 'approved') throw badRequest('This request is already approved');
     if (b.email) await p.mailer.send({ to: cur.email, subject: 'Your Makana request', text: `Aloha ${cur.name.split(' ')[0]},\n\nThanks for your interest in Makana. We're not able to open an account for ${cur.business} right now.${b.reason ? `\n\n${b.reason}` : ''}\n\nMakana`, category: 'request-declined' });
     await p.db.set(P.request(cur.id), { ...cur, status: 'declined', note: [cur.note, b.reason].filter(Boolean).join('\n'), updatedAt: nowIso() });
     await hqAudit(p, me(c), `Declined request · ${cur.business}${b.reason ? ` · ${b.reason}` : ''}`);
@@ -225,19 +266,25 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
     if (!cur) throw notFound('Request not found');
     if (cur.status === 'approved') throw badRequest('Already approved');
-    const account = await createAccount(p, store, { name: cur.business, kind: cur.type, ownerEmail: cur.email, ownerName: cur.name, plan: b.plan, siteHandle: slugify(b.siteHandle) }, me(c));
-    await p.db.set(P.request(cur.id), { ...cur, status: 'approved', accountId: account.id, note: [cur.note, b.note].filter(Boolean).join('\n'), updatedAt: nowIso() });
+    if (!(await plansOf(p)).some((x) => x.id === b.plan)) throw badRequest('Unknown plan');
+    const siteHandle = slugify(b.siteHandle).slice(0, 40);
+    if (siteHandle.length < 2) throw badRequest('Choose a longer free address');
+    // Check the address first, so a taken one doesn't leave a half-made account behind.
+    if (await p.db.get(P.siteHandle(siteHandle))) throw conflict(`${siteHandle}.${p.config.siteDomain} is taken. Try another address.`);
+    const { account, steps } = await createAccount(p, store, { name: cur.business, kind: cur.type, ownerEmail: cur.email, ownerName: cur.name, plan: b.plan, siteHandle }, me(c));
+    const next: AccessRequest = { ...cur, status: 'approved', accountId: account.id, note: [cur.note, b.note].filter(Boolean).join('\n'), updatedAt: nowIso() };
+    await p.db.set(P.request(cur.id), next);
     await hqAudit(p, me(c), `Approved ${cur.business} · plan ${b.plan}`);
-    return c.json({ account, steps: ['Workspace created', 'Payments ready to connect', `Free address ${slugify(b.siteHandle)}.${p.config.siteDomain}`, 'Starter content loaded', `Sign-in email sent to ${cur.email}`] });
+    return c.json({ account, request: next, steps });
   });
 
   /* ---------- accounts ---------- */
 
   r.get('/hq/accounts', async (c) => c.json((await accountStats()).sort((x, y) => x.name.localeCompare(y.name))));
   r.post('/hq/accounts', async (c) => {
-    const account = await createAccount(p, store, await c.req.json(), me(c));
+    const { account, steps } = await createAccount(p, store, await c.req.json(), me(c));
     await hqAudit(p, me(c), `Created account ${account.name} · plan ${account.plan}`);
-    return c.json(account, 201);
+    return c.json({ ...account, steps }, 201);
   });
   r.patch('/hq/accounts/:id', async (c) => {
     const b = await body(c, z.object({ plan: z.string().optional(), status: z.enum(['active', 'suspended']).optional(), note: z.string().max(400).default('') }));
