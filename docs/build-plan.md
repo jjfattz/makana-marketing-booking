@@ -163,6 +163,12 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
 - **Template JSON follows Shopify's format** (`sections`, `order`, `blocks`, `block_order`, `disabled`), so theme developers can bring what they know.
 - **Liquid limits**: render time, parse size and memory limits, and own-property-only lookups, so a customer's template can't slow down or reach outside its data.
 - **React** for the dashboard, reusing the mockup's stylesheet and class names so the product looks like the mockup the team approved.
+- **The collapsed sidebar (icon rail) opens on hover, on keyboard focus and while the account menu is open, nothing
+  else** (`body.rail .side` in `apps/dashboard/src/app.css` and `mockup/assets/app.css`). It used to open on
+  `:focus-within`, so a link clicked with the mouse kept focus and held the sidebar open over the page after the
+  pointer left; the user asked on 2026-12-11 for it to close again. It now uses `:has(:focus-visible)`, which browsers
+  match for Tab but not for a mouse click, plus `:has([aria-expanded="true"])` so the account menu's sidebar stays put
+  while that menu is open. Don't switch back to `:focus-within`.
 - **The editor preview is sandboxed.** The visual editor renders pages through the API and shows them in an iframe without same-origin access, so a theme's JavaScript can't read the dashboard's sign-in. Clicks in the preview and selections in the editor travel by `postMessage`.
 - **Saves are guarded by a theme revision number.** Every save sends the revision it started from; if someone else saved in between, the save is refused (409) instead of overwriting their work.
 - **Upload limits follow Cloud Run's 32 MB request limit**: theme .zip files up to 30 MB, photos up to 20 MB, single theme files up to 4 MB.
