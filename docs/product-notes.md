@@ -2,6 +2,35 @@
 
 Notes on choices made in the mockup (`mockup/`), to review while we iterate. Nothing here is built yet.
 
+## Domains
+
+Decided by the owner on 2026-12-11. Both domains are registered at Namecheap.
+
+| Address | What it is |
+|---|---|
+| `makanamarketing.com` | Makana's main domain: the public website, help center (`/help`) and theme docs |
+| `app.makanamarketing.com` | The dashboard (and Makana HQ inside it) |
+| `api.makanamarketing.com` | The API and sign-in service, including the Stripe webhook (`/v1/stripe/webhook`) |
+| `makanamarketing.com` email | Sign-in codes and invitations, e.g. `hello@makanamarketing.com`, sent through SendGrid with SPF, DKIM and DMARC on this domain |
+| `<handle>.makana.marketing` | Each business's free website address, e.g. `kona-night-dives.makana.marketing` |
+
+Customer websites live on a separate domain from Makana's own on purpose. Those sites run each business's theme code,
+so keeping them apart means a bad site can't get `makanamarketing.com` flagged by Google Safe Browsing or spam
+filters, and the sites can't share cookies with the dashboard. It's the same split as Shopify (`myshopify.com`) and
+GitHub (`github.io`).
+
+In code, these come from `DASHBOARD_URL`, `API_URL` and `SITE_DOMAIN` (`packages/platform`) and the Terraform
+variables `app_domain`, `api_domain`, `site_domain` and `mail_from`. Sample people and businesses keep invented
+`.example` addresses (`jordan@makana.example`, `kaiocean.example`) so seed data can never email a real inbox.
+
+Still to do before launch (the first two are in #7, the rest in #31):
+- Redirect the bare `makana.marketing` (and `www.makana.marketing`) to `makanamarketing.com`. Today the load balancer
+  sends it to the site edge, which has no site for it.
+- Reserve handles that would look like Makana's own pages (`www`, `app`, `api`, `admin`, `help`, `support`, `mail`,
+  `status`, `login`, `makana` and similar) so no business can claim them.
+- Build the public website at `makanamarketing.com`; nothing in this repo serves it yet.
+- Authenticate `makanamarketing.com` in SendGrid (SPF, DKIM, DMARC) and add the deploy's DNS records at Namecheap.
+
 ## Platform admin: one app, a separate workspace
 
 Recommendation: build the super admin area into the same dashboard as a separate **Makana HQ** workspace, not as a second app.
@@ -17,7 +46,7 @@ Recommendation: build the super admin area into the same dashboard as a separate
 1. The business fills in the public **Request access** form (`#request-access`).
 2. It lands in **HQ → Access requests** with automatic checks: website reachable, email domain matches, phone valid, state business registry lookup.
 3. Staff approve, ask for info, or decline. Staff can also **create an account manually** for businesses they've spoken to.
-4. Approving starts a provisioning job (Cloud Run job or Workflows) that retries each step: create the workspace and owner, create a Stripe Express connected account, reserve `name.makana.site`, load starter templates and tax defaults, then email the owner a sign-in code.
+4. Approving starts a provisioning job (Cloud Run job or Workflows) that retries each step: create the workspace and owner, create a Stripe Express connected account, reserve `name.makana.marketing`, load starter templates and tax defaults, then email the owner a sign-in code.
 5. The owner lands on a **first-run checklist** (`#welcome`): connect Stripe, add a tour, check taxes, launch the site, invite the team.
 
 ## Sign-in with an emailed code

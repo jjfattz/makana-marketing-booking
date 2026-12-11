@@ -16,19 +16,19 @@ variable "firestore_location" {
 }
 
 variable "app_domain" {
-  description = "Where the dashboard is served, e.g. app.makana.example."
+  description = "Where the dashboard is served, e.g. app.makanamarketing.com."
   type        = string
 }
 
 variable "api_domain" {
-  description = "Where the API and sign-in service are served, e.g. api.makana.example."
+  description = "Where the API and sign-in service are served, e.g. api.makanamarketing.com."
   type        = string
 }
 
 variable "site_domain" {
-  description = "Free customer site addresses are <handle>.<site_domain>."
+  description = "Free customer site addresses are <handle>.<site_domain>, e.g. kona.makana.marketing. Makana itself lives on makanamarketing.com."
   type        = string
-  default     = "makana.site"
+  default     = "makana.marketing"
 }
 
 variable "image_tag" {

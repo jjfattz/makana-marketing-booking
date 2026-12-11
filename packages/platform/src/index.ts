@@ -76,7 +76,7 @@ export async function platformFromEnv(): Promise<Platform> {
         // Only the API signs preview links; its entry point refuses to start without this.
         previewSecret: process.env.PREVIEW_SECRET ?? '',
         contentUrl: env('CONTENT_URL', `https://storage.googleapis.com/${contentBucket}`),
-        siteDomain: env('SITE_DOMAIN', 'makana.site')
+        siteDomain: env('SITE_DOMAIN', 'makana.marketing')
       },
       db: new FirestoreStore(firestore),
       content: new GcsBlobStore(storage.bucket(contentBucket)),
@@ -105,7 +105,7 @@ export async function platformFromEnv(): Promise<Platform> {
       apiUrl: env('API_URL', `http://localhost:${port}`),
       previewSecret: env('PREVIEW_SECRET', 'makana-local-preview-secret'),
       contentUrl: env('CONTENT_URL', `http://localhost:${port}/content`),
-      siteDomain: env('SITE_DOMAIN', 'makana.site'),
+      siteDomain: env('SITE_DOMAIN', 'makana.marketing'),
       devSitePort: port
     },
     db: new MemoryStore({ file: `${dir}/db.json` }),
@@ -142,7 +142,7 @@ export function clientIp(xff: string | undefined, hops = Number(process.env.TRUS
 export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; sms: ConsoleSms; payments: FakePayments } {
   const tokens = new DevTokens('test-secret-test-secret');
   return {
-    config: { env: 'test', dashboardUrl: 'http://dash.test', apiUrl: 'http://api.test', previewSecret: 'test-preview-secret', contentUrl: 'http://content.test', siteDomain: 'makana.site', devSitePort: 8787 },
+    config: { env: 'test', dashboardUrl: 'http://dash.test', apiUrl: 'http://api.test', previewSecret: 'test-preview-secret', contentUrl: 'http://content.test', siteDomain: 'makana.marketing', devSitePort: 8787 },
     db: new MemoryStore(),
     content: new LocalBlobStore(`${dir}/content`),
     sites: new LocalBlobStore(`${dir}/sites`),

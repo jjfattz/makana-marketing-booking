@@ -6,12 +6,12 @@ start, but nothing here has been run against a Google Cloud project yet. Expect 
 ## What gets created
 
 ```
-                    ┌──────────── global HTTPS load balancer (one IP, Certificate Manager) ────────────┐
-app.<domain>  ───▶  │ dashboard bucket  (Cloud CDN, static React build)                                │
-api.<domain>  ───▶  │ API Gateway ──▶ Cloud Run makana-api   (/v1/*, /preview/*, /pay/*, /b/*)          │
-                    │             └─▶ Cloud Run makana-auth  (/v1/auth/*)                              │
-*.makana.site ───▶  │ Cloud Run makana-edge (Cloud CDN) ──▶ sites bucket (published static sites)      │
-                    └──────────────────────────────────────────────────────────────────────────────────┘
+                           ┌───────── global HTTPS load balancer (one IP, Certificate Manager) ─────────┐
+app.makanamarketing.com ─▶ │ dashboard bucket  (Cloud CDN, static React build)                          │
+api.makanamarketing.com ─▶ │ API Gateway ──▶ Cloud Run makana-api   (/v1/*, /preview/*, /pay/*, /b/*)   │
+                           │             └─▶ Cloud Run makana-auth  (/v1/auth/*)                        │
+*.makana.marketing ──────▶ │ Cloud Run makana-edge (Cloud CDN) ──▶ sites bucket (published static sites)│
+                           └────────────────────────────────────────────────────────────────────────────┘
 Firestore (data) · content bucket (media, theme files) · Secret Manager · Artifact Registry · Firebase Auth
 ```
 
@@ -57,10 +57,10 @@ terraform init -backend-config="bucket=$PROJECT-tfstate" -backend-config="prefix
 cat > terraform.tfvars <<EOF
 project_id = "$PROJECT"
 region     = "$REGION"
-app_domain = "app.makana.example"
-api_domain = "api.makana.example"
-site_domain = "makana.site"
-mail_from  = "hello@makana.example"
+app_domain = "app.makanamarketing.com"
+api_domain = "api.makanamarketing.com"
+site_domain = "makana.marketing"
+mail_from  = "hello@makanamarketing.com"
 stripe_publishable_key = "pk_live_..."
 image_tag  = "$TAG"
 EOF
@@ -87,7 +87,7 @@ terraform output dns_records
 ```
 
 Add the records from `dns_records` at your DNS provider: A records for the app, API and site domains (including
-`*.makana.site`) pointing at the load balancer, and the CNAMEs that let Certificate Manager issue the certificate.
+`*.makana.marketing`) pointing at the load balancer, and the CNAMEs that let Certificate Manager issue the certificate.
 Certificates usually take 15–60 minutes after the records resolve.
 
 ### Stripe
@@ -96,7 +96,7 @@ Makana is a Stripe Connect platform: each business gets an Express connected acc
 for connected accounts (needed for separate charges and transfers). In the Stripe dashboard:
 
 1. Turn on Connect with Express accounts, and set the platform's branding, which Stripe shows during onboarding.
-2. Add two webhook endpoints, both at `https://api.<domain>/v1/stripe/webhook`:
+2. Add two webhook endpoints, both at `https://api.makanamarketing.com/v1/stripe/webhook`:
    - **Your account**: `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`.
    - **Connected accounts**: `account.updated`, `payout.paid`, `payout.failed`.
 3. Put both signing secrets in the secret, comma-separated, and redeploy the API:
@@ -122,8 +122,8 @@ There's no public sign-up. Make yourself Makana staff, then create businesses fr
 
 ```sh
 MAKANA_ENV=prod GOOGLE_CLOUD_PROJECT=$PROJECT CONTENT_BUCKET=$PROJECT-content SITES_BUCKET=$PROJECT-sites \
-DASHBOARD_URL=https://app.makana.example API_URL=https://api.makana.example \
-  node scripts/make-staff.ts you@makana.example "Your Name"
+DASHBOARD_URL=https://app.makanamarketing.com API_URL=https://api.makanamarketing.com \
+  node scripts/make-staff.ts you@makanamarketing.com "Your Name"
 ```
 
 This uses your own `gcloud auth application-default login` credentials, so your account needs Firestore access.
@@ -136,7 +136,7 @@ same way as above.
 ## Check on the first deploy
 
 - **API Gateway behind the load balancer.** The load balancer reaches API Gateway through a serverless network
-  endpoint group. Check it's offered in your region; if not, point `api.<domain>` straight at the gateway's own
+  endpoint group. Check it's offered in your region; if not, point `api.makanamarketing.com` straight at the gateway's own
   hostname (`terraform output gateway_hostname`) instead.
 - **Client IPs for rate limits.** Sign-in and form rate limits use `X-Forwarded-For`. Log the header once in
   production and set `trusted_proxy_hops` so `clientIp()` in `packages/platform` picks the caller's address, not a

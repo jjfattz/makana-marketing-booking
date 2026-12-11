@@ -848,7 +848,7 @@ function Help({ onClose }: { onClose: () => void }) {
   const [m, setM] = useState('');
   const [busy, setBusy] = useState(false);
   const opts: [string, string, string, () => void][] = [
-    ['doc', 'Help center', 'Guides for tours, availability, websites and payments', () => window.open('https://makana.example/help', '_blank', 'noopener')],
+    ['doc', 'Help center', 'Guides for tours, availability, websites and payments', () => window.open('https://makanamarketing.com/help', '_blank', 'noopener')],
     ['sms', 'Chat with Makana', 'Weekdays 6 AM – 6 PM Hawaii time', () => document.getElementById('hp-s')?.focus()],
     ['calendar', 'Book a setup call', '30 minutes with an onboarding specialist', () => setS('Book a setup call')],
     ['activity', 'System status', 'All systems working', () => toast('All systems working')]

@@ -197,7 +197,7 @@ export const Domain = z.object({
   host: z.string().toLowerCase(),
   primary: z.boolean().default(false),
   status: z.enum(['pending-dns', 'issuing-certificate', 'active', 'error']).default('pending-dns'),
-  /** True for the free name.makana.site address. */
+  /** True for the free name.makana.marketing address. */
   managed: z.boolean().default(false)
 });
 export type Domain = z.infer<typeof Domain>;

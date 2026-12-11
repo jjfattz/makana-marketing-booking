@@ -22,7 +22,7 @@ export const SETTING_TYPES = new Set([
 const NO_ID = new Set(['header', 'paragraph']);
 
 const EMPTY_DATA = {
-  site: { id: 'check', name: 'Check', handle: 'check', url: 'https://check.makana.site', locale: 'en', currency: 'USD', tourPrefix: 'tours', categoryPrefix: 'activities' },
+  site: { id: 'check', name: 'Check', handle: 'check', url: 'https://check.makana.marketing', locale: 'en', currency: 'USD', tourPrefix: 'tours', categoryPrefix: 'activities' },
   tours: [],
   categories: [],
   pages: [],

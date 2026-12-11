@@ -3,6 +3,9 @@
 Tour booking and websites for tour operators and resellers. This repository holds the product (TypeScript, Node 24,
 React) and the clickable mockup it was designed from (`mockup/`).
 
+Makana's own address is **makanamarketing.com** (dashboard at `app.`, API at `api.`). Each business's free website is
+`<handle>.makana.marketing`. See "Domains" in `docs/product-notes.md`.
+
 ## Run it locally
 
 Needs Node 24 or later. No Google Cloud project, emulator or Docker is needed.
