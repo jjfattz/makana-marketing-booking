@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sampleTours, sampleCategories, SAMPLE_MENUS, type Page } from '@makana/core';
-import { loadLibraryTheme, checkTheme, ThemeRenderer, buildSite, blankTheme, presetTemplate, unzipTheme, zipTheme, sectionFromSchema, themePreview, PREVIEW_DEFAULTS, type SiteData } from '../src/index.ts';
+import { loadLibraryTheme, checkTheme, ThemeRenderer, buildSite, analyticsTags, blankTheme, presetTemplate, unzipTheme, zipTheme, sectionFromSchema, themePreview, PREVIEW_DEFAULTS, type SiteData } from '../src/index.ts';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const page = (id: string, title: string, path: string, template: string, system = false): Page => ({ id, title, path, template, status: 'published', system, seo: { title: '', description: '', noindex: false }, createdAt: NOW, updatedAt: NOW });
@@ -104,6 +104,32 @@ test('builds the whole site', async () => {
   assert.match(home, /\/assets\/theme.css\?v=7/);
   const sitemap = res.files.find((f) => f.path === 'sitemap.xml')!.body as string;
   assert.match(sitemap, /https:\/\/kaioceanhawaii.com\/tours\/turtle-canyon-snorkel/);
+});
+
+test('analytics tags go in the head of every published page, never in renders for the editor', async () => {
+  const { text, binary } = await loadLibraryTheme('harbor');
+  const build = (analytics?: { ga4?: string; metaPixel?: string }) =>
+    buildSite({ files: text, paths: [...text.keys(), ...binary.keys()], data, redirects: [], readAsset: async (p) => binary.get(p) ?? null, version: 1, analytics });
+  const res = await build({ ga4: 'G-8K2XQ7R1PD', metaPixel: '1234567890123456' });
+  const pages = res.files.filter((f) => f.path.endsWith('.html'));
+  assert.ok(pages.some((f) => f.path === '404.html'));
+  for (const f of pages) {
+    const html = f.body as string;
+    const head = html.slice(0, html.search(/<\/head>/i));
+    assert.ok(head.includes('<script async src="https://www.googletagmanager.com/gtag/js?id=G-8K2XQ7R1PD"></script>'), `GA4 in the head of ${f.path}`);
+    assert.ok(head.includes("gtag('config','G-8K2XQ7R1PD')"), f.path);
+    assert.ok(head.includes("fbq('init','1234567890123456');fbq('track','PageView')"), `pixel in the head of ${f.path}`);
+  }
+  // Only what's set is added, and anything that isn't an ID is dropped rather than written into a script.
+  const gaOnly = (await build({ ga4: 'G-8K2XQ7R1PD', metaPixel: '' })).files.find((f) => f.path === 'index.html')!.body as string;
+  assert.match(gaOnly, /googletagmanager/);
+  assert.doesNotMatch(gaOnly, /fbevents/);
+  const hostile = (await build({ ga4: "G-1');alert(1);('", metaPixel: '1;alert(1)' })).files.find((f) => f.path === 'index.html')!.body as string;
+  assert.doesNotMatch(hostile, /googletagmanager|fbevents|alert\(1\)/);
+  assert.equal(analyticsTags(undefined), '');
+  // The editor and previews render pages with ThemeRenderer, which never adds them.
+  const preview = await new ThemeRenderer(text, data, { assetUrl: (p) => `/${p}`, designMode: true }).renderPage({ template: 'index', path: '/' });
+  assert.doesNotMatch(preview.html, /googletagmanager|fbevents/);
 });
 
 test('blank theme passes check and renders', async () => {

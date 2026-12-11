@@ -9,6 +9,8 @@
  * Attributes: tour (id or slug), account and site (override the script's), label, prices="false", seats="false".
  * Colours come from the page: --mk-accent, --mk-accent-text, --mk-text, --mk-muted, --mk-line, --mk-bg, --mk-radius,
  * falling back to a Makana theme's --button, --button-text, --text, --muted, --line, --bg and --radius.
+ * A placed order sends a purchase event to the page's GA4 (gtag) and Meta pixel (fbq), if it has them (trackPurchase),
+ * and dispatches makana:booked.
  */
 (() => {
   'use strict';
@@ -56,6 +58,33 @@
       throw err;
     }
     return json;
+  }
+
+  /**
+   * The purchase event for the page's own analytics (#17): GA4 through gtag() and Meta through fbq(), whichever the
+   * page has. Makana-hosted sites load both from the IDs in the site's Overview tab; any other site that has its own
+   * GA4 or pixel gets the same events. Value is the order total the guest agreed to (tax and fees included, tax also
+   * given on its own for GA4), in the account's currency, even when only a deposit or nothing was charged now. The
+   * order number goes in as GA4's transaction_id and in Meta's eventID, which they use to drop duplicates. Sent once,
+   * when the order is placed; previews never get this far. Tag Manager users can listen for makana:booked instead.
+   */
+  function trackPurchase(order, tour, guests) {
+    const currency = order.currency || 'USD';
+    const value = order.total / 100;
+    const net = (order.total - (order.tax || 0)) / 100;
+    try {
+      if (typeof window.gtag === 'function') {
+        window.gtag('event', 'purchase', {
+          transaction_id: String(order.number), value, currency, tax: (order.tax || 0) / 100,
+          items: [{ item_id: tour.slug || tour.id, item_name: tour.name, quantity: guests || 1, price: Math.round((net / (guests || 1)) * 100) / 100 }]
+        });
+      }
+    } catch (e) { /* analytics must never break a booking */ }
+    try {
+      if (typeof window.fbq === 'function') {
+        window.fbq('track', 'Purchase', { value, currency, content_ids: [tour.slug || tour.id], content_name: tour.name, content_type: 'product', num_items: guests || 1 }, { eventID: `makana-${order.number}` });
+      }
+    } catch (e) { /* analytics must never break a booking */ }
   }
 
   const cfgOf = (el) => ({ account: el.getAttribute('account') || CONFIG.account, site: el.getAttribute('site') || CONFIG.site, tour: el.getAttribute('tour') || '' });
@@ -880,7 +909,8 @@
         S.busy = false;
         clearInterval(timer);
         done();
-        host.dispatchEvent(new CustomEvent('makana:booked', { bubbles: true, composed: true, detail: { order: r.order.number, total: r.order.total, tour: info.tour.slug } }));
+        trackPurchase(r.order, info.tour, guestCount());
+        host.dispatchEvent(new CustomEvent('makana:booked', { bubbles: true, composed: true, detail: { order: r.order.number, total: r.order.total, tax: r.order.tax, currency: r.order.currency, tour: info.tour.slug } }));
       } catch (e) {
         S.busy = false;
         S.error = e.message;

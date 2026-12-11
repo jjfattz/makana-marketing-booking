@@ -176,6 +176,10 @@ test('checkout pays, books through placeOrder and releases the hold', async () =
   assert.equal(r.status, 201, JSON.stringify(r.json));
   assert.equal(r.json.order.status, 'paid');
   assert.equal(r.json.order.due, 0);
+  // What the purchase event sends to the page's GA4 and Meta pixel (#17).
+  assert.equal(r.json.order.currency, 'USD');
+  assert.equal(typeof r.json.order.tax, 'number');
+  assert.ok(r.json.order.tax > 0 && r.json.order.tax < r.json.order.total);
   assert.equal(r.json.email, 'ava@example.com');
   assert.match(r.json.manageUrl, /^http:\/\/api\.test\/b\//);
   assert.equal(await p.db.get(P.hold(accountId, h.json.id)), null, 'hold released');

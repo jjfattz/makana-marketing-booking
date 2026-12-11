@@ -236,6 +236,8 @@ export interface Site {
   status: string;
   domains: SiteDomain[];
   security?: { forceHttps: boolean; hsts: boolean };
+  /** GA4 and Meta pixel IDs, '' when not connected (#17); missing on sites made before it. */
+  analytics?: { ga4: string; metaPixel: string };
   mainThemeId: string;
   liveVersion: number | null;
   publishedAt: string | null;
