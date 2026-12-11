@@ -78,12 +78,19 @@ if (!process.argv.includes('--no-jobs')) {
   setInterval(tick, 60_000).unref();
 }
 
-if (!process.argv.includes('--no-dashboard')) {
-  const vite = spawn('npm', ['run', 'dev', '-w', '@makana/dashboard'], { stdio: 'inherit', env: { ...process.env, VITE_API_URL: `http://localhost:${port}` } });
-  const stop = () => {
-    vite.kill();
-    process.exit(0);
-  };
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
-}
+const vite = process.argv.includes('--no-dashboard')
+  ? null
+  : spawn('npm', ['run', 'dev', '-w', '@makana/dashboard'], { stdio: 'inherit', env: { ...process.env, VITE_API_URL: `http://localhost:${port}` } });
+// Visits are counted in memory and written every 15 seconds: write the rest before exiting.
+const stop = () => {
+  vite?.kill();
+  api
+    .flushVisits()
+    .catch((e) => console.error('visits:', e))
+    .finally(() => {
+      (p.db as { flush?: () => void }).flush?.();
+      process.exit(0);
+    });
+};
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

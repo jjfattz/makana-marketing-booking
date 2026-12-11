@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Crumbs, useAccount } from '../App.tsx';
-import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteDomain, type Theme } from '../api.ts';
+import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteDomain, type SiteVisits, type Theme } from '../api.ts';
 import { Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, IconBtn, Link, Loading, Modal, PageHead, Pill, PopMenu, Seg, Tabs, ago, bytes, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
-import { ToggleRow, copyText } from '../kit.tsx';
+import { ToggleRow, copyText, num, pct } from '../kit.tsx';
 
 /* ---------- list ---------- */
 
@@ -11,6 +11,8 @@ export function Websites() {
   const { go, path } = useRoute();
   const a = acct.account.id;
   const sites = useLoad((s) => get<Site[]>(`/accounts/${a}/sites`, s), [a]);
+  const traffic = useLoad((s) => get<SiteVisits[]>(`/accounts/${a}/sites/traffic`, s), [a]);
+  const visitsOf = (id: string) => traffic.data?.find((x) => x.id === id);
   const [creating, setCreating] = useState(path.includes('new=1'));
   return (
     <>
@@ -29,6 +31,8 @@ export function Websites() {
                   <tr>
                     <th>Website</th>
                     <th>Status</th>
+                    <th className="r">Visits · 30 d</th>
+                    <th className="r">Booking rate</th>
                     <th className="r">Last published</th>
                   </tr>
                 </thead>
@@ -45,6 +49,8 @@ export function Websites() {
                         </div>
                       </td>
                       <td data-l="Status">{s.liveVersion != null ? <Pill tone="ok">Live · version {s.liveVersion}</Pill> : <Pill tone="mute">Not published</Pill>}</td>
+                      <td data-l="Visits · 30 d" className="r">{visitsOf(s.id)?.visits ? num(visitsOf(s.id)!.visits) : <span className="muted">{traffic.data ? 'No traffic yet' : '—'}</span>}</td>
+                      <td data-l="Booking rate" className="r">{visitsOf(s.id)?.visits ? pct(visitsOf(s.id)!.rate) : <span className="muted">—</span>}</td>
                       <td data-l="Last published" className="r muted">{s.publishedAt ? ago(s.publishedAt) : '—'}</td>
                     </tr>
                   ))}

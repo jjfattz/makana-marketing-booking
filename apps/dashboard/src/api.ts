@@ -281,6 +281,27 @@ export interface Theme {
   updatedAt: string;
   updatedBy: string;
 }
+/** GET /sites/traffic: one row per site, last 30 days. Visits are counted by the sites' beacons (services/api/src/visits.ts). */
+export interface SiteVisits {
+  id: string;
+  visits: number;
+  orders: number;
+  /** Orders ÷ visits. */
+  rate: number;
+  /** Cents, net of refunds; null for roles that can't see orders. */
+  revenue: number | null;
+  prevVisits: number;
+}
+/** GET /sites/:s/traffic?days=7|30|90: the site's totals, the days before for comparison, visits per day and top pages. */
+export interface SiteTraffic extends Omit<SiteVisits, 'prevVisits'> {
+  days: number;
+  from: string;
+  to: string;
+  prev: { visits: number; orders: number; rate: number; revenue: number | null };
+  series: { day: string; visits: number; orders: number }[];
+  pages: { path: string; visits: number; orders: number; rate: number }[];
+  otherVisits: number;
+}
 export interface Deploy {
   id: string;
   version: number;

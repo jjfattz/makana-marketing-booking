@@ -36,6 +36,9 @@ export const P = {
   medias: (a: string) => `accounts/${a}/media`,
   site: (a: string, s: string) => `accounts/${a}/sites/${s}`,
   sites: (a: string) => `accounts/${a}/sites`,
+  /** Visits per day: { day, visits, pages: { "/path": n } }, written by `VisitCounter`. */
+  siteStats: (a: string, s: string) => `accounts/${a}/sites/${s}/stats`,
+  siteStat: (a: string, s: string, day: string) => `accounts/${a}/sites/${s}/stats/${day}`,
   siteHandle: (h: string) => `siteHandles/${h}`,
   host: (host: string) => `hosts/${host.toLowerCase()}`,
   /** Certificates of removed custom domains, until Certificate Manager confirms they're gone. */

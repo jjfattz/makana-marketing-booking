@@ -25,7 +25,7 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (84 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (92 tests).
 
 | Area | State |
 |---|---|
@@ -33,6 +33,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). Needs a fresh side-by-side check against the mockup |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
+| Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
 | Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. 3D Secure challenges are handled (the overlay and the payment page). Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists, allowed sites and partner credit for embeds (#19) |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
@@ -70,7 +71,8 @@ editor (checked earlier).
    link" button to the HQ Accounts drawer (#10).
 5. ~~Custom domains~~ Done (#7), with the bare `makana.marketing` redirect and reserved handles. Before launch: try
    one real domain against Certificate Manager on the first deploy (see "Custom domains" in `infra/README.md`).
-6. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
+6. ~~Count website visits~~ Done (#8). The Overview tab (#18) and the site cards (#16) can use `/sites/:s/traffic` and
+   `/sites/traffic`.
 7. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
    decision on how Makana collects plan fees. #9
 8. **Set up makanamarketing.com**: SendGrid sending domain (sign-in codes need it), DNS at Namecheap with the first
@@ -231,4 +233,15 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
     domains through the same API.
 - **Reserved handles**: free addresses that look like Makana's own (`RESERVED_HANDLES`, plus `makana-<reserved>`) are
   refused when creating a site and when HQ approves a request, and skipped when a handle is made from a name.
+- **Website visits** (`services/api/src/visits.ts`). The CDN caches pages, so the edge never sees most views; instead
+  `buildSite` adds a beacon to every page (not the 404 page): `navigator.sendBeacon(<api>/v1/visit/<a>/<s>?p=<path>)`,
+  skipped when `navigator.webdriver` is set or the page is in a frame. No cookies, no visitor id, nothing about the
+  visitor stored, so it's page views, not unique visitors. The API drops bot and script user agents, more than 120
+  beacons a minute from one network per site, and any beacon whose Origin isn't a live host of that site (`hosts/<host>`,
+  cached a minute), which rules out previews and copies of a page elsewhere. Counts wait in memory (`VisitCounter`) and
+  are written one transaction per site-day: when the oldest is 15 s old (inside a beacon request, since Cloud Run gives
+  CPU only during requests), from the job runner, from a timer, and on SIGTERM. A crash loses at most those seconds.
+  `stats/{day}` = `{ day, visits, pages: { path: n } }`, at most 200 paths a day, the rest in `(other)`. Pages
+  published before paths were sent still count for the site. A page's booking rate counts the website orders whose
+  `landing` (the page the guest booked on) is that page; revenue is hidden from roles that can't see orders.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

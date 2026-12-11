@@ -17,6 +17,7 @@ import { growRoutes } from './routes/grow.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { hqRoutes } from './routes/hq.ts';
 import { metrics } from './metrics.ts';
+import { VisitCounter } from './visits.ts';
 
 export { ThemeStore };
 export { createSite, publishSite, siteData } from './sites.ts';
@@ -26,9 +27,11 @@ export { provisionAccount } from './provision.ts';
 export { connectedRef } from './connect.ts';
 export * as booking from './booking.ts';
 export { P, type HostRecord } from './lib.ts';
+export { VisitCounter } from './visits.ts';
 
-export function createApi(p: Platform, opts: { origins?: string[]; store?: ThemeStore } = {}) {
+export function createApi(p: Platform, opts: { origins?: string[]; store?: ThemeStore; visits?: VisitCounter } = {}) {
   const store = opts.store ?? new ThemeStore(p);
+  const visits = opts.visits ?? new VisitCounter(p);
   const app = new Hono<Env>();
 
   app.onError((err, c) => {
@@ -41,8 +44,8 @@ export function createApi(p: Platform, opts: { origins?: string[]; store?: Theme
 
   app.use('*', secureHeaders({ crossOriginResourcePolicy: 'cross-origin', xFrameOptions: false, contentSecurityPolicy: undefined }));
   const dashboardCors = cors({ origin: opts.origins ?? [p.config.dashboardUrl], allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], maxAge: 600 });
-  // Guest booking is called from customer websites on any domain; its routes set their own CORS headers.
-  app.use('/v1/*', (c, next) => (c.req.path.startsWith('/v1/book/') || c.req.path === '/v1/embed.js' ? next() : dashboardCors(c, next)));
+  // Guest booking and visit beacons come from customer websites on any domain; their routes set their own CORS headers.
+  app.use('/v1/*', (c, next) => (c.req.path.startsWith('/v1/book/') || c.req.path.startsWith('/v1/visit/') || c.req.path === '/v1/embed.js' ? next() : dashboardCors(c, next)));
   app.use('/v1/*', bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json({ error: { message: 'That upload is too large' } }, 413) }));
 
   app.use('/v1/*', async (c, next) => {
@@ -55,9 +58,11 @@ export function createApi(p: Platform, opts: { origins?: string[]; store?: Theme
   // and Cloud Run lets only the scheduler's and the gateway's identities in, so this is reachable only by the scheduler.
   app.post('/internal/jobs', async (c) => {
     if (process.env.JOBS_ENABLED !== '1') return c.json({ error: { message: 'Not found' } }, 404);
-    return c.json(await runJobs(p));
+    const done = await runJobs(p);
+    await visits.flush();
+    return c.json(done);
   });
-  app.route('/', publicRoutes(p, store));
+  app.route('/', publicRoutes(p, store, visits));
 
   const v1 = new Hono<Env>();
   v1.use('*', authenticate(p));
@@ -70,6 +75,7 @@ export function createApi(p: Platform, opts: { origins?: string[]; store?: Theme
   v1.route('/accounts/:a', settingsRoutes(p));
   v1.route('/', hqRoutes(p, store));
   app.route('/v1', v1);
-  return app;
+  /** Writes the visits counted in memory; call before the process exits. */
+  return Object.assign(app, { flushVisits: () => visits.flush() });
 }
 export { runJobs } from './jobs.ts';

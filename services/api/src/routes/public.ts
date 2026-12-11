@@ -1,6 +1,6 @@
 /**
- * Public routes, no sign-in: theme assets for previews, shareable preview links, and form posts
- * from published sites.
+ * Public routes, no sign-in: theme assets for previews, shareable preview links, form posts and visit
+ * beacons from published sites.
  */
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -15,6 +15,7 @@ import { checkRequest } from './hq.ts';
 import { payRoutes } from './pay.ts';
 import { bookRoutes } from './book.ts';
 import { stripeRoutes } from './stripe.ts';
+import { hostOfOrigin, isBot, pagePath, type VisitCounter } from '../visits.ts';
 
 type Tok = { a: string; s: string; t: string; k: string };
 
@@ -34,8 +35,18 @@ function limiter(max: number, windowMs: number) {
   };
 }
 
-export function publicRoutes(p: Platform, store: ThemeStore) {
+export function publicRoutes(p: Platform, store: ThemeStore, visits: VisitCounter) {
   const r = new Hono();
+  const hostOf = hostOfOrigin(p);
+  const zones = new Map<string, { tz: string | null; until: number }>();
+  const timezoneOf = async (a: string) => {
+    const hit = zones.get(a);
+    if (hit && hit.until > Date.now()) return hit.tz;
+    const tz = (await p.db.get<Account>(P.account(a)))?.timezone ?? null;
+    if (zones.size > 20_000) zones.clear();
+    zones.set(a, { tz, until: Date.now() + 5 * 60_000 });
+    return tz;
+  };
   const formLimit = limiter(10, 60_000);
   const requestLimit = limiter(5, 60 * 60_000);
   const visitLimit = limiter(120, 60_000);
@@ -136,21 +147,20 @@ export function publicRoutes(p: Platform, store: ThemeStore) {
     return c.json({ ok: true }, 201);
   });
 
-  /** One page view on a published site. */
+  /** One page view on a published site: the beacon `buildSite` adds to every page, with ?p=<path>. See visits.ts. */
   r.use('/v1/visit/*', cors({ origin: '*', allowMethods: ['POST', 'OPTIONS'] }));
   r.post('/v1/visit/:a/:s', async (c) => {
+    const a = c.req.param('a');
+    const s = c.req.param('s');
     const ip = clientIp(c.req.header('x-forwarded-for'));
-    if (!visitLimit(ip) || /bot|crawl|spider|preview/i.test(c.req.header('user-agent') ?? '')) return c.body(null, 204);
-    const a = c.req.param('a').replace(/[^\w-]/g, '');
-    const s = c.req.param('s').replace(/[^\w-]/g, '');
-    const acct = await p.db.get<Account>(P.account(a));
-    if (!acct || !(await p.db.get(P.site(a, s)))) return c.body(null, 204);
-    const day = dayIn(acct.timezone);
-    await p.db.transaction(async (tx) => {
-      const path = `${P.site(a, s)}/stats/${day}`;
-      const cur = await tx.get<{ day: string; visits: number }>(path);
-      tx.set(path, { day, visits: (cur?.visits ?? 0) + 1 });
-    });
+    if (isBot(c.req.header('user-agent')) || !visitLimit(`${ip}:${s}`)) return c.body(null, 204);
+    // Only pages served from one of the site's own live hosts count: not previews, not copies of the page elsewhere.
+    const host = await hostOf(c.req.header('origin'));
+    if (!host || host.accountId !== a || host.siteId !== s || host.version == null) return c.body(null, 204);
+    const tz = await timezoneOf(a);
+    if (!tz) return c.body(null, 204);
+    visits.add(a, s, dayIn(tz), pagePath(c.req.query('p')));
+    if (visits.due) await visits.flush();
     return c.body(null, 204);
   });
 

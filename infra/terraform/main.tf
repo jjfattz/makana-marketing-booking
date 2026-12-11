@@ -48,6 +48,16 @@ resource "google_firestore_database" "main" {
   depends_on              = [google_project_service.apis]
 }
 
+# Website visit counts (accounts/*/sites/*/stats/{day}) keep a map of up to 200 page paths a day. Nothing queries
+# inside it, so its keys aren't indexed.
+resource "google_firestore_field" "stats_pages" {
+  project    = var.project_id
+  database   = google_firestore_database.main.name
+  collection = "stats"
+  field      = "pages"
+  index_config {}
+}
+
 # Firebase Authentication, for the custom tokens the sign-in service issues.
 resource "google_firebase_project" "main" {
   provider   = google-beta
