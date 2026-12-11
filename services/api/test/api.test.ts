@@ -306,6 +306,34 @@ test('publish builds the site and the edge serves it by host', async () => {
   assert.deepEqual(deploys.json.map((x: any) => x.status), ['live', 'superseded']);
 });
 
+test('analytics IDs: checked, saved per site and added to the published pages (#17)', async () => {
+  const S = `/v1/accounts/${accountId}/sites/${siteId}`;
+  const bad = await call('PATCH', S, ownerToken, { analytics: { ga4: 'UA-12345-1', metaPixel: '' } });
+  assert.equal(bad.status, 400);
+  assert.match(bad.json.error.message, /G-8K2XQ7R1PD/);
+  assert.equal((await call('PATCH', S, ownerToken, { analytics: { ga4: '', metaPixel: 'fb-123' } })).status, 400);
+  const ok = await call('PATCH', S, ownerToken, { analytics: { ga4: ' g-8k2xq7r1pd ', metaPixel: '1234567890123456' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.deepEqual(ok.json.analytics, { ga4: 'G-8K2XQ7R1PD', metaPixel: '1234567890123456' }, 'trimmed, and GA4 in capitals');
+  assert.deepEqual((await call('GET', S, ownerToken)).json.analytics, ok.json.analytics);
+
+  // They reach the live site when it's published.
+  const host = 'kai-ocean-adventures.localhost:8787';
+  const get = async (path: string) => (await edge.request(`http://${host}${path}`, { headers: { host } })).text();
+  assert.doesNotMatch(await get('/'), /googletagmanager/, 'not before publishing');
+  assert.equal((await call('POST', `${S}/publish`, ownerToken)).status, 200);
+  for (const path of ['/', '/tours/turtle-snorkel', '/nope']) {
+    const html = await get(path);
+    assert.match(html, /gtag\/js\?id=G-8K2XQ7R1PD/, path);
+    assert.match(html, /fbq\('init','1234567890123456'\)/, path);
+  }
+
+  // Clearing them takes them off at the next publish.
+  await call('PATCH', S, ownerToken, { analytics: { ga4: '', metaPixel: '' } });
+  await call('POST', `${S}/publish`, ownerToken);
+  assert.doesNotMatch(await get('/'), /googletagmanager|fbevents/);
+});
+
 test('theme library: upload a .zip, check it, preview link, publish it, delete the old one', async () => {
   const files = [...blankTheme()].map(([path, data]) => ({ path: `my-theme/${path}`, data }));
   files.push({ path: 'my-theme/sections/bad.liquid', data: '{% if %}' });

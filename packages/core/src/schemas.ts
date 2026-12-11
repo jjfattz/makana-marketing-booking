@@ -238,6 +238,31 @@ export const Domain = z.object({
 });
 export type Domain = z.infer<typeof Domain>;
 
+/** A Google Analytics 4 measurement ID, such as G-8K2XQ7R1PD. */
+export const GA4_ID = /^G-[A-Z0-9]{6,12}$/;
+/** A Meta (Facebook) pixel ID: only digits, 15 or 16 of them today; 10 to 20 are accepted. */
+export const META_PIXEL_ID = /^\d{10,20}$/;
+
+/**
+ * A site's analytics tags (#17). Empty means not connected. Published pages load the tags (`buildSite` in
+ * packages/themes/src/build.ts) and the Makana checkout sends a purchase event to them (services/api/src/embed/v1.js).
+ * The IDs end up inside a script, so only these exact formats are stored.
+ */
+export const SiteAnalytics = z.object({
+  ga4: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((s) => s === '' || GA4_ID.test(s), 'A Google Analytics 4 measurement ID looks like G-8K2XQ7R1PD (Admin → Data streams in Google Analytics)')
+    .default(''),
+  metaPixel: z
+    .string()
+    .trim()
+    .refine((s) => s === '' || META_PIXEL_ID.test(s), 'A Meta pixel ID is a number of 15 or 16 digits (Events Manager → Data sources)')
+    .default('')
+});
+export type SiteAnalytics = z.infer<typeof SiteAnalytics>;
+
 export const Site = z.object({
   id: z.string(),
   name: text(120).min(1),
@@ -246,6 +271,8 @@ export const Site = z.object({
   domains: z.array(Domain).default([]),
   /** Force HTTPS redirects http:// requests; HSTS tells browsers to always use HTTPS (only with Force HTTPS). */
   security: z.object({ forceHttps: z.boolean().default(true), hsts: z.boolean().default(true) }).default({ forceHttps: true, hsts: true }),
+  /** Google Analytics 4 and Meta pixel IDs; they reach the live site when it's next published. */
+  analytics: SiteAnalytics.default({ ga4: '', metaPixel: '' }),
   mainThemeId: z.string().default(''),
   liveVersion: z.number().int().nullable().default(null),
   publishedAt: isoDate.nullable().default(null),
@@ -361,7 +388,7 @@ export const TourPatch = patchOf(TourInput);
 export const CategoryInput = Category.omit({ id: true, createdAt: true, updatedAt: true });
 export const CategoryPatch = patchOf(CategoryInput);
 export const SiteInput = z.object({ name: text(120).min(1), handle: handleString.optional() });
-export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true, security: true }));
+export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true, security: true, analytics: true }));
 export const DomainInput = z.object({ host: z.string().trim().min(1).max(260), www: z.boolean().default(true) });
 export const PageInput = z.object({
   title: text(140).min(1),

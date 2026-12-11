@@ -322,6 +322,9 @@ async function makeSite(name: string, handle: string, custom: { host: string; ww
     await call(owner, 'POST', `${S}/pages`, { title: 'FAQ', path: '/faq', preset: 'faq', status: 'published' });
     await call(owner, 'POST', `${S}/pages`, { title: 'Contact us', path: '/contact', preset: 'contact', status: 'published' });
     await call(owner, 'POST', `${S}/pages`, { title: 'Private events', path: '/private-events', preset: 'landing', status: 'draft' });
+    // The Overview tab's Analytics card, as in the mockup: GA4 connected, Meta pixel not. A made-up ID that says it's
+    // sample data, so pages viewed locally don't report to someone's real property.
+    await call(owner, 'PATCH', S, { analytics: { ga4: 'G-SAMPLE0001', metaPixel: '' } });
   }
   await call(owner, 'PUT', `${S}/menus/main-menu`, { handle: 'main-menu', title: 'Main menu', items: SAMPLE_MENUS.main });
   await call(owner, 'PUT', `${S}/menus/footer`, { handle: 'footer', title: 'Footer menu', items: SAMPLE_MENUS.footer });

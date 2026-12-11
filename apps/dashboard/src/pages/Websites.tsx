@@ -175,7 +175,8 @@ function NewSite({ onClose, onCreated }: { onClose: () => void; onCreated: (s: S
 
 /* ---------- one site ---------- */
 
-type SiteTab = 'pages' | 'design' | 'menus' | 'domains' | 'publishing';
+/** Overview is the mockup's first tab; it opens on Pages & URLs until Overview has the stats, health and top pages (#18). */
+type SiteTab = 'overview' | 'pages' | 'design' | 'menus' | 'domains' | 'publishing';
 
 export function SitePage({ siteId }: { siteId: string }) {
   const { acct, base, can } = useAccount();
@@ -206,6 +207,7 @@ export function SitePage({ siteId }: { siteId: string }) {
         value={tab}
         onChange={setTab}
         options={[
+          ['overview', 'Overview'],
           ['pages', 'Pages & URLs'],
           ['design', 'Design'],
           ['menus', 'Menus'],
@@ -214,6 +216,7 @@ export function SitePage({ siteId }: { siteId: string }) {
         ]}
       />
       <div style={{ marginTop: 16 }}>
+        {tab === 'overview' && <OverviewTab site={s} onChange={site.reload} />}
         {tab === 'pages' && <PagesTab site={s} />}
         {tab === 'design' && <DesignTab site={s} onChange={site.reload} />}
         {tab === 'menus' && <MenusTab site={s} />}
@@ -1251,6 +1254,89 @@ function EmailRecords({ site, host, onClose }: { site: Site; host: string; onClo
     </Modal>
   );
 }
+
+/* ---------- overview ---------- */
+
+/** The same formats as GA4_ID and META_PIXEL_ID in packages/core/src/schemas.ts (the dashboard can't import core's values). */
+const GA4_RE = /^G-[A-Z0-9]{6,12}$/;
+const PIXEL_RE = /^\d{10,20}$/;
+
+/**
+ * The site's Overview tab (overview() in mockup/assets/pages-sites.js). For now it holds the mockup's Analytics card
+ * (#17); visits, booking rate, top pages and health are #18 and are labelled planned here until then.
+ */
+function OverviewTab({ site, onChange }: { site: Site; onChange: () => void }) {
+  const { base } = useAccount();
+  return (
+    <div className="grid g-main">
+      <div className="stack">
+        <Callout icon="activity">
+          <b>Planned for this tab:</b> visits per day, booking rate, revenue from the site, top pages and the site’s health. Until then, the{' '}
+          <Link cls="a-link" to={`${base}/websites`}>Websites list</Link> shows each site’s visits and booking rate for the last 30 days.
+        </Callout>
+      </div>
+      <div className="stack">
+        <AnalyticsCard site={site} onChange={onChange} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Google Analytics 4 and Meta pixel IDs for the site (#17). The tags are added to every page when the site is next
+ * published (buildSite in packages/themes/src/build.ts), and the Makana checkout sends a purchase event with the order's
+ * value to both (trackPurchase in services/api/src/embed/v1.js).
+ */
+function AnalyticsCard({ site, onChange }: { site: Site; onChange: () => void }) {
+  const { acct, can } = useAccount();
+  const toast = useToast();
+  const edit = can('websites', 'full');
+  const saved = { ga4: site.analytics?.ga4 ?? '', metaPixel: site.analytics?.metaPixel ?? '' };
+  const [ga4, setGa4] = useState(saved.ga4);
+  const [pixel, setPixel] = useState(saved.metaPixel);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<{ ga4?: string; metaPixel?: string }>({});
+  const next = { ga4: ga4.trim().toUpperCase(), metaPixel: pixel.trim() };
+  const dirty = next.ga4 !== saved.ga4 || next.metaPixel !== saved.metaPixel;
+  const save = async () => {
+    const bad = {
+      ga4: next.ga4 && !GA4_RE.test(next.ga4) ? 'Measurement IDs look like G-8K2XQ7R1PD. Find yours in Google Analytics under Admin → Data streams.' : undefined,
+      metaPixel: next.metaPixel && !PIXEL_RE.test(next.metaPixel) ? 'A pixel ID is only digits, usually 15 or 16. Find yours in Meta Events Manager under Data sources.' : undefined
+    };
+    setErr(bad);
+    if (bad.ga4 || bad.metaPixel) return;
+    setBusy(true);
+    try {
+      await api('PATCH', `/accounts/${acct.account.id}/sites/${site.id}`, { analytics: next });
+      setGa4(next.ga4);
+      toast(site.liveVersion != null ? 'Saved · publish the site to update its pages' : 'Saved · the tags go live when you publish');
+      onChange();
+    } catch (e) {
+      toast((e as Error).message.replace(/analytics\.\w+: /g, ''), 'alert');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const errStyle = { color: 'var(--danger)' };
+  const bad = { borderColor: 'var(--danger)' };
+  return (
+    <Card title="Analytics" foot={edit && dirty ? <div className="row" style={{ justifyContent: 'flex-end' }}><Btn onClick={() => (setGa4(saved.ga4), setPixel(saved.metaPixel), setErr({}))}>Cancel</Btn><Btn kind="primary" busy={busy} onClick={save}>Save</Btn></div> : undefined}>
+      <Field label="Google Analytics 4" hint={err.ga4 && <span style={errStyle}>{err.ga4}</span>}>
+        <input className="in" style={err.ga4 ? bad : undefined} aria-invalid={!!err.ga4} value={ga4} disabled={!edit} placeholder="Not connected" spellCheck={false} onChange={(e) => (setGa4(e.target.value), setErr({ ...err, ga4: undefined }))} onKeyDown={(e) => e.key === 'Enter' && dirty && save()} aria-label="Google Analytics 4 measurement ID" />
+      </Field>
+      <div style={{ height: 10 }} />
+      <Field label="Meta pixel" hint={err.metaPixel && <span style={errStyle}>{err.metaPixel}</span>}>
+        <input className="in" style={err.metaPixel ? bad : undefined} aria-invalid={!!err.metaPixel} value={pixel} disabled={!edit} placeholder="Not connected" inputMode="numeric" spellCheck={false} onChange={(e) => (setPixel(e.target.value), setErr({ ...err, metaPixel: undefined }))} onKeyDown={(e) => e.key === 'Enter' && dirty && save()} aria-label="Meta pixel ID" />
+      </Field>
+      <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
+        Purchase events fire with order value from the Makana checkout.
+        {(saved.ga4 || saved.metaPixel) && site.liveVersion == null ? ' The tags go live when you publish the site.' : ''}
+      </p>
+    </Card>
+  );
+}
+
+/* ---------- publishing ---------- */
 
 function PublishingTab({ site }: { site: Site }) {
   const { acct } = useAccount();

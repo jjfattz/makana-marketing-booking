@@ -1,6 +1,7 @@
 /**
  * Builds a whole site to static files: every published page, tour and category page, the 404 page,
- * sitemap.xml, robots.txt, theme assets and a redirect table for the edge.
+ * sitemap.xml, robots.txt, theme assets and a redirect table for the edge. Pages get the visit beacon and the site's
+ * GA4 and Meta pixel tags, which only published builds carry.
  */
 import type { Redirect } from '@makana/core';
 import { ThemeRenderer, type RenderIssue, type RenderOptions } from './engine.ts';
@@ -28,6 +29,8 @@ export interface BuildInput {
   componentsUrl?: string;
   /** Where pages report a visit (one beacon per page view with the page's path, no cookies). */
   visitUrl?: string;
+  /** The site's Google Analytics 4 and Meta pixel IDs (#17); empty or missing adds nothing. */
+  analytics?: { ga4?: string; metaPixel?: string };
 }
 
 export interface BuildResult {
@@ -43,6 +46,31 @@ export function outputPath(urlPath: string): string {
 }
 
 const xmlEsc = (s: string) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!);
+
+/**
+ * The site's analytics tags for <head>: Google's gtag.js snippet and Meta's pixel base code, each as their own setup
+ * guides give them, sending a page view. Only published pages get them (the editor and share previews render through
+ * ThemeRenderer, never buildSite), so editing a site never counts as traffic. The Makana checkout sends the purchase
+ * event to whichever of `gtag` and `fbq` it finds on the page (services/api/src/embed/v1.js). IDs that don't match the
+ * stored formats are skipped, so nothing but an ID can reach the script.
+ */
+export function analyticsTags(ids: BuildInput['analytics']): string {
+  const ga4 = ids?.ga4 && /^G-[A-Z0-9]{6,12}$/.test(ids.ga4) ? ids.ga4 : '';
+  const pixel = ids?.metaPixel && /^\d{10,20}$/.test(ids.metaPixel) ? ids.metaPixel : '';
+  const out: string[] = [];
+  if (ga4) {
+    out.push(
+      `<script async src="https://www.googletagmanager.com/gtag/js?id=${ga4}"></script>`,
+      `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${ga4}');</script>`
+    );
+  }
+  if (pixel) {
+    out.push(
+      `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixel}');fbq('track','PageView');</script>`
+    );
+  }
+  return out.join('\n');
+}
 
 export async function buildSite(input: BuildInput): Promise<BuildResult> {
   const { data, files, version } = input;
@@ -60,13 +88,20 @@ export async function buildSite(input: BuildInput): Promise<BuildResult> {
   const beacon = input.visitUrl
     ? `<script>(function(){try{if(navigator.webdriver||window.top!==window.self)return;navigator.sendBeacon(${JSON.stringify(input.visitUrl + '?p=')}+encodeURIComponent(location.pathname))}catch(e){}})()</script>`
     : '';
-  const html = (path: string, body: string) => out.push({ path, body: beacon && body.includes('</body>') ? body.replace(/<\/body>(?![\s\S]*<\/body>)/, `${beacon}</body>`) : body, contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=60, s-maxage=300' });
+  const tags = analyticsTags(input.analytics);
+  // Analytics tags go at the end of <head>, as Google and Meta ask (before </body> if a layout has no </head>).
+  const withTags = (body: string) => {
+    if (!tags) return body;
+    if (/<\/head>/i.test(body)) return body.replace(/<\/head>/i, () => `${tags}\n</head>`);
+    return body.replace(/<\/body>(?![\s\S]*<\/body>)/, () => `${tags}\n</body>`);
+  };
+  const html = (path: string, body: string) => out.push({ path, body: withTags(beacon && body.includes('</body>') ? body.replace(/<\/body>(?![\s\S]*<\/body>)/, `${beacon}</body>`) : body), contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=60, s-maxage=300' });
 
   const render = async (url: string, req: Parameters<ThemeRenderer['renderPage']>[0], noindex = false) => {
     const res = await r.renderPage(req);
     for (const i of res.issues) issues.push({ ...i, url });
     if (url === '/404') {
-      out.push({ path: '404.html', body: res.html, contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=60' });
+      out.push({ path: '404.html', body: withTags(res.html), contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=60' });
     } else {
       html(outputPath(url), res.html);
       pages.push(url);

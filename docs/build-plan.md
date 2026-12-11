@@ -25,13 +25,13 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (106 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (108 tests).
 
 | Area | State |
 |---|---|
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
-| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. The site page's tabs still need a side-by-side check (#18 to #21) |
+| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card; the rest of that tab is labelled planned until #18), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page's tabs still need a side-by-side check (#18 to #21) |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
@@ -91,8 +91,11 @@ editor (checked earlier).
 
 ### Websites
 12. ~~Websites list: the mockup's preview cards~~ Done (#16).
-13. Google Analytics 4 and Meta pixel. #17
-14. Website page Overview tab: stats, health, top pages. #18
+13. ~~Google Analytics 4 and Meta pixel~~ Done (#17). Follow-ups: cookie consent (Google Consent Mode, Meta's
+    consent call) and showing when saved IDs aren't on the live site yet. #48
+14. Website page Overview tab: stats, health, top pages. #18. The tab exists since #17 with the Analytics card in its
+    right column and a "Planned" callout in the left; the site page still opens on Pages & URLs, so switch the default
+    tab (`SitePage` in `Websites.tsx`) to Overview when this lands.
 15. Website page Embeds tab: script, components, allowed sites. #19
 16. Deploy history with Roll back and auto-publish. #20
 17. Editor: page settings panel, and render the desktop preview at desktop width. #21
@@ -353,4 +356,27 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   downloads every match with any cell starting with `=`, `+`, `-` or `@` prefixed by `'` so a spreadsheet never runs
   it as a formula. The seed writes the mockup's older staff actions; its certificate lines come from connecting the
   sample domains.
+- **Website analytics** (#17). Each site stores `analytics: { ga4, metaPixel }` (`SiteAnalytics` in
+  `packages/core/src/schemas.ts`), '' when not connected, saved with `PATCH /sites/:s` (send both fields: the patch
+  replaces the whole object). Only exact formats are accepted, because the IDs are written into a script: GA4 is
+  `G-` and 6 to 12 letters or digits (stored in capitals), the pixel 10 to 20 digits. The dashboard repeats both
+  patterns (it can't import core's values). Sites made before #17 have no field and get no tags.
+  - **Tags**: `analyticsTags` in `packages/themes/src/build.ts` writes Google's gtag.js snippet and Meta's pixel base
+    code (each sends a page view) at the end of `<head>` on every page `buildSite` makes, the 404 page included. So
+    they reach the live site at the next publish, not on save (the save toast says so; a "not live yet" state is
+    #48). The editor, its previews and share links render through `ThemeRenderer` and never get them, so editing a site
+    never counts as traffic. Unlike Makana's own visit beacon, these tags set the providers' cookies; there's no
+    consent banner yet (#48).
+  - **Purchase event**: `trackPurchase` in `services/api/src/embed/v1.js` runs once when the checkout places an order
+    and calls `gtag('event','purchase', …)` and `fbq('track','Purchase', …)` if the page has them. That covers
+    Makana-hosted sites (tags from the IDs above) and any other site with its own GA4 or pixel where the components are
+    embedded. Value is the order total the guest agreed to, tax and fees included, in the account's currency, even
+    when only a deposit or nothing (pay on arrival) was charged; GA4 also gets `tax` and one item (the tour, quantity =
+    guests, price = total less tax ÷ guests). The order number is GA4's `transaction_id` and Meta's `eventID`
+    (`makana-<number>`), which they use to drop duplicates. The checkout response carries `order.tax` and
+    `order.currency` for this, and the `makana:booked` DOM event now has them too, for Tag Manager setups.
+  - **Not done**: a server-side Meta Conversions API or GA4 Measurement Protocol send (which would survive ad
+    blockers), other ecommerce events (`begin_checkout`, `add_payment_info`), and Google Tag Manager containers.
+  - The seed gives Kai Ocean Adventures `G-SAMPLE0001` (the mockup shows a GA4 ID and no pixel), a made-up ID so
+    pages viewed locally don't report to anyone's real property.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

@@ -56,6 +56,7 @@ export async function createSite(p: Platform, store: ThemeStore, account: Accoun
     status: 'draft',
     domains: [{ host: `${handle}.${p.config.siteDomain}`, primary: true, status: 'active', managed: true }],
     security: { forceHttps: true, hsts: true },
+    analytics: { ga4: '', metaPixel: '' },
     mainThemeId: '',
     liveVersion: null,
     publishedAt: null,
@@ -155,7 +156,9 @@ export async function publishSite(p: Platform, store: ThemeStore, account: Accou
       readAsset: (path) => store.readRaw(account.id, theme, path),
       formAction: `${p.config.apiUrl}/v1/forms/${account.id}/${site.id}`,
       componentsUrl: componentsUrl(p, account.id, site.id),
-      visitUrl: `${p.config.apiUrl}/v1/visit/${account.id}/${site.id}`
+      visitUrl: `${p.config.apiUrl}/v1/visit/${account.id}/${site.id}`,
+      // GA4 and Meta pixel tags (#17). Sites made before #17 have no analytics field.
+      analytics: site.analytics
     });
     if (built.issues.length) {
       throw new HttpError(422, `${built.issues.length} part${built.issues.length > 1 ? 's' : ''} of the site didn't render`, { issues: built.issues.slice(0, 50) });

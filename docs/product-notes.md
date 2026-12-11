@@ -130,4 +130,5 @@ The mockup marks the spots: one assistant panel that reads live data (sparkle bu
 - Pricing: the plans and fees in the mockup are placeholders (Starter $49 / 2%, Growth $149 / 1.5%, Pro $399 / 1%). Staff can change them, add plans and set the fee rules in HQ → Plans & fees (#14) once the real numbers are decided.
 - SMS provider and number registration (A2P 10DLC in the US). Email is SendGrid.
 - Which languages and currencies are needed at launch.
+- Cookie consent on customer websites: the GA4 and Meta pixel tags a business can add (#17) set cookies, and there's no consent banner yet. Fine for most US guests; EU and UK visitors need one (#48). What should the default be?
 - Whether resellers can set their own retail price or must sell at the supplier's price.

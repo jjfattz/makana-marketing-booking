@@ -444,7 +444,8 @@ export function bookRoutes(p: Platform) {
     if (waiver && b.waiver?.signature) await signedWaiver(acct.id, order, waiver.id, `${waiver.name} v${waiver.version} signed by ${b.waiver.signature}`);
     return c.json(
       {
-        order: { id: order.id, number: order.number, status: order.status, total: order.totals.total, paid: order.paid, due: order.totals.total - order.paid, method: order.method },
+        // tax and currency are for the purchase event the checkout sends to the page's GA4 and Meta pixel (#17).
+        order: { id: order.id, number: order.number, status: order.status, total: order.totals.total, tax: order.totals.tax, currency: acct.currency, paid: order.paid, due: order.totals.total - order.paid, method: order.method },
         email: order.customer.email,
         manageUrl: manageUrl(p, acct.id, order.id)
       },
