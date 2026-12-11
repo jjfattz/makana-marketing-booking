@@ -23,6 +23,10 @@ npm run dev       # API, sign-in and customer sites on :8787, the dashboard on :
 - Emails and texts are printed in the `npm run dev` output instead of being sent. The scheduled jobs (reminders,
   expired payment links, daily summaries, webhook retries) run every minute; `npm run dev -- --no-jobs` turns them off.
 
+Custom domains are simulated locally: after connecting one in Websites → Domains & SSL, `curl -X POST
+localhost:8787/dev/dns -d '{"host":"<the domain>"}'` adds the records it asks for, and the certificate is issued a
+minute later.
+
 Data is kept in `.data/`. Stop `npm run dev` before `npm run seed -- --reset`, which starts over.
 
 ## Where the build stands

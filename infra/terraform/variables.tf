@@ -25,6 +25,12 @@ variable "api_domain" {
   type        = string
 }
 
+variable "main_domain" {
+  description = "Makana's own website. The bare site_domain (and its www) redirect here."
+  type        = string
+  default     = "makanamarketing.com"
+}
+
 variable "site_domain" {
   description = "Free customer site addresses are <handle>.<site_domain>, e.g. kona.makana.marketing. Makana itself lives on makanamarketing.com."
   type        = string

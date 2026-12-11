@@ -11,6 +11,8 @@ app.makanamarketing.com ─▶ │ dashboard bucket  (Cloud CDN, static React bu
 api.makanamarketing.com ─▶ │ API Gateway ──▶ Cloud Run makana-api   (/v1/*, /preview/*, /pay/*, /b/*)   │
                            │             └─▶ Cloud Run makana-auth  (/v1/auth/*)                        │
 *.makana.marketing ──────▶ │ Cloud Run makana-edge (Cloud CDN) ──▶ sites bucket (published static sites)│
+customers' own domains ──▶ │   (same edge; their certificates are added to the certificate map)        │
+makana.marketing ────────▶ │ 301 to https://makanamarketing.com                                         │
                            └────────────────────────────────────────────────────────────────────────────┘
 Firestore (data) · content bucket (media, theme files) · Secret Manager · Artifact Registry · Firebase Auth
 ```
@@ -86,8 +88,8 @@ cd infra/terraform && terraform apply
 terraform output dns_records
 ```
 
-Add the records from `dns_records` at your DNS provider: A records for the app, API and site domains (including
-`*.makana.marketing`) pointing at the load balancer, and the CNAMEs that let Certificate Manager issue the certificate.
+Add the records from `dns_records` at your DNS provider: A and AAAA records for the app, API and site domains
+(including `*.makana.marketing`) pointing at the load balancer, and the CNAMEs that let Certificate Manager issue the certificate.
 Certificates usually take 15–60 minutes after the records resolve.
 
 ### Stripe
@@ -128,6 +130,18 @@ DASHBOARD_URL=https://app.makanamarketing.com API_URL=https://api.makanamarketin
 
 This uses your own `gcloud auth application-default login` credentials, so your account needs Firestore access.
 
+### Custom domains
+
+Businesses connect their own domains from Websites → Domains & SSL. The API (`services/api/src/domains.ts`) tells
+them to point the domain at the load balancer (`LB_IPV4`, `LB_IPV6`, set from the two global addresses), checks DNS
+through public resolvers every 5 minutes, and then creates a DNS authorization, a Google-managed certificate and a
+certificate map entry in `CERT_MAP` (the `makana` map), using `roles/certificatemanager.editor` on the API's service
+account. Nothing per domain touches the URL map: unknown hosts already go to the edge. Plain HTTP for customer hosts
+also goes to the edge, which redirects to HTTPS unless the business turned off Force HTTPS.
+
+Certificate Manager's default quotas allow plenty of certificates and map entries for launch; check them in the
+console before there are thousands of domains. On the first deploy, connect one real domain end to end.
+
 ## Later deploys
 
 Build and push images with a new tag, then `terraform apply -var image_tag=<tag>`. Rebuild and sync the dashboard the
@@ -145,5 +159,8 @@ same way as above.
   `X-Forwarded-Authorization`; the API reads that header first. A tested request through the gateway confirms it.
 - **Upload sizes.** Cloud Run and API Gateway accept request bodies up to 32 MB, so theme .zip files are capped at
   30 MB and photos at 20 MB.
+- **Custom domains against real Certificate Manager.** The REST calls (`GoogleCertificates` in
+  `packages/platform/src/domains.ts`) have only run against the local stand-in. Connect one real domain, watch the
+  certificate go from PROVISIONING to ACTIVE, and remove it again to see the cleanup finish.
 - **Form rate limits are per instance.** The edge's host cache and the form limiter live in memory. That's fine at
   launch; they move to a shared store if instances multiply.

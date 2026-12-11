@@ -3,10 +3,16 @@ output "load_balancer_ip" {
   value       = google_compute_global_address.lb.address
 }
 
+output "load_balancer_ipv6" {
+  description = "Point AAAA records here. Customers' own domains are told to use both addresses."
+  value       = google_compute_global_address.lb_v6.address
+}
+
 output "dns_records" {
   description = "Every DNS record to create."
   value = concat(
     [for h in [var.app_domain, var.api_domain, var.site_domain, "*.${var.site_domain}"] : { name = h, type = "A", data = google_compute_global_address.lb.address }],
+    [for h in [var.app_domain, var.api_domain, var.site_domain, "*.${var.site_domain}"] : { name = h, type = "AAAA", data = google_compute_global_address.lb_v6.address }],
     [for d in google_certificate_manager_dns_authorization.domains : { name = d.dns_resource_record[0].name, type = d.dns_resource_record[0].type, data = d.dns_resource_record[0].data }],
   )
 }

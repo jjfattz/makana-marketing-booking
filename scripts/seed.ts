@@ -236,7 +236,23 @@ for (const [url, events, status, lastAt, stats] of [
 
 /* ---------- websites ---------- */
 
-async function makeSite(name: string, handle: string, custom: { host: string; status: Site['domains'][number]['status'] } | null, publish: boolean) {
+/** Adds a domain's records to the local DNS, as if its owner had added them at the registrar. */
+async function addDnsRecords(host: string, only: (r: { type: string; purpose: string }) => boolean = () => true) {
+  const site = (await p.db.list<Site>(P.sites(a))).find((s) => s.domains.some((d) => d.host === host))!;
+  const d = site.domains.find((x) => x.host === host)!;
+  for (const r of d.records ?? []) {
+    if (!r.value || !only(r)) continue;
+    const key = ({ A: 'a', AAAA: 'aaaa', CNAME: 'cname', TXT: 'txt' } as const)[r.type];
+    const cur = await p.dns.lookup(r.name);
+    await p.db.set(`devDns/${r.name}`, { ...cur, [key]: [...new Set([...cur[key], r.value])] });
+  }
+}
+
+/**
+ * Connects custom domains through the real API. Live ones get every record and a certificate issued two weeks ago;
+ * Kona Night Dives is part way, as in the mockup: only the www CNAME is in place.
+ */
+async function makeSite(name: string, handle: string, custom: { host: string; www: boolean; live: boolean } | null, publish: boolean) {
   const site = await call(owner, 'POST', `${A}/sites`, { name, handle });
   const S = `${A}/sites/${site.id}`;
   if (handle === 'kai-ocean') {
@@ -247,16 +263,24 @@ async function makeSite(name: string, handle: string, custom: { host: string; st
   await call(owner, 'PUT', `${S}/menus/main-menu`, { handle: 'main-menu', title: 'Main menu', items: SAMPLE_MENUS.main });
   await call(owner, 'PUT', `${S}/menus/footer`, { handle: 'footer', title: 'Footer menu', items: SAMPLE_MENUS.footer });
   if (custom) {
-    const cur = (await p.db.get<Site>(P.site(a, site.id)))!;
-    const live = custom.status === 'active';
-    await p.db.update(P.site(a, site.id), { domains: [...cur.domains.map((d) => ({ ...d, primary: live ? false : d.primary })), { host: custom.host, primary: live, status: custom.status, managed: false }] });
+    await call(owner, 'POST', `${S}/domains`, { host: custom.host, www: custom.www });
+    const hosts = custom.www ? [custom.host, `www.${custom.host}`] : [custom.host];
+    for (const h of hosts) {
+      if (custom.live) {
+        await addDnsRecords(h);
+        await p.certs.attach(h);
+        await p.db.set(`devCerts/${h}`, { at: Date.now() - 15 * 864e5 });
+      } else if (h.startsWith('www.')) await addDnsRecords(h, (r) => r.purpose === 'point');
+    }
+    // Two passes: request the certificate, then find it issued.
+    for (let i = 0; i < 2; i++) await call(owner, 'POST', `${S}/domains/${custom.host}/check`);
   }
   const deploy = publish ? await call(owner, 'POST', `${S}/publish`) : null;
   return { site: (await p.db.get<Site>(P.site(a, site.id)))!, url: site.url as string, deploy };
 }
-const main = await makeSite('Kai Ocean Adventures', 'kai-ocean', { host: 'kaioceanhawaii.com', status: 'active' }, true);
-const whales = await makeSite('Whale Season 2026–27', 'whales', { host: 'whales.kaioceanhawaii.com', status: 'active' }, true);
-const kona = await makeSite('Kona Night Dives', 'kona-night-dives', { host: 'konanightdives.com', status: 'pending-dns' }, false);
+const main = await makeSite('Kai Ocean Adventures', 'kai-ocean', { host: 'kaioceanhawaii.com', www: true, live: true }, true);
+const whales = await makeSite('Whale Season 2026–27', 'whales', { host: 'whales.kaioceanhawaii.com', www: false, live: true }, true);
+const kona = await makeSite('Kona Night Dives', 'kona-night-dives', { host: 'konanightdives.com', www: true, live: false }, false);
 // The Kona site only sells the night snorkel; the main site keeps the old sunset URL working.
 await call(owner, 'PATCH', `${A}/sites/${kona.site.id}`, { tours: [tourId.manta!] });
 await call(owner, 'POST', `${A}/sites/${main.site.id}/redirects`, { from: '/tours/sunset-cruise', to: '/tours/sunset-sail-mai-tai-cruise' });
@@ -536,7 +560,7 @@ for (let off = -62; off <= 14; off++) {
   }
 }
 function primary(s: Site) {
-  return (s.domains.find((d) => d.primary) ?? s.domains[0])!.host;
+  return (s.domains.find((d) => d.primary && d.status === 'active') ?? s.domains[0])!.host;
 }
 
 plan.sort((x, y) => x.at - y.at);
@@ -771,13 +795,20 @@ for (const [name, handle, kind, plan, ownerName, email, stripe, since, siteHandl
   if (siteHandle) {
     const ownerTok = (await p.issuer.issue({ uid: (await userForEmail(p, email)).id, email, staff: false })).token;
     const site = await call(ownerTok, 'POST', `/accounts/${acct.id}/sites`, { name, handle: siteHandle });
-    if (handle === 'maui-sky-zip') {
+    // HQ's Domains & services page: one certificate stuck provisioning, one that Google couldn't issue. These
+    // .example names can't be connected through the API, so they're added here and then checked for real.
+    if (handle === 'maui-sky-zip' || handle === 'ohana-luau') {
+      const host = handle === 'maui-sky-zip' ? 'mauiskyzip.example' : 'ohanaluau.example';
+      const token = `seed${handle.replace(/-/g, '')}`;
       const cur = (await p.db.get<Site>(P.site(acct.id, site.id)))!;
-      await p.db.update(P.site(acct.id, site.id), { domains: [...cur.domains, { host: 'mauiskyzip.example', primary: false, status: 'error', managed: false }] });
-    }
-    if (handle === 'ohana-luau') {
-      const cur = (await p.db.get<Site>(P.site(acct.id, site.id)))!;
-      await p.db.update(P.site(acct.id, site.id), { domains: [...cur.domains, { host: 'ohanaluau.example', primary: false, status: 'issuing-certificate', managed: false }] });
+      await p.db.update(P.site(acct.id, site.id), { domains: [...cur.domains, { host, primary: false, status: 'issuing-certificate', managed: false, token, addedAt: `${since}T20:00:00.000Z`, records: [] }] });
+      const auth = (await p.certs.authorize(host))!;
+      await p.db.set(`devDns/${host}`, { a: [p.config.lbIpv4], aaaa: [p.config.lbIpv6], cname: [], txt: [] });
+      await p.db.set(`devDns/_makana.${host}`, { a: [], aaaa: [], cname: [], txt: [`makana-verify=${token}`] });
+      await p.db.set(`devDns/${auth.name}`, { a: [], aaaa: [], cname: [auth.value], txt: [] });
+      if (handle === 'maui-sky-zip') await p.db.set(`devCerts/${host}`, { at: Date.now(), failed: 'A CAA record on mauiskyzip.example doesn’t allow Google to issue certificates (add pki.goog)' });
+      else await p.db.set(`devCerts/${host}`, { at: Date.now() + 365 * 864e5 });
+      await call(ownerTok, 'POST', `/accounts/${acct.id}/sites/${site.id}/domains/${host}/check`);
     }
   }
 }

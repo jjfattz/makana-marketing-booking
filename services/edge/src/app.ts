@@ -2,6 +2,7 @@
  * The site edge: serves published customer sites from storage by host name. Runs on Cloud Run
  * behind the global load balancer, with Cloud CDN caching in front.
  *   host -> hosts/<host> (account, site, live version) -> <site>/v<version>/<path>
+ * The bare site domain (makana.marketing, and its www) belongs to no business: it redirects to Makana's website.
  */
 import { Hono } from 'hono';
 import { contentTypeFor, type Platform } from '@makana/platform';
@@ -11,6 +12,10 @@ interface HostRecord {
   siteId: string;
   version: number | null;
   primary: string;
+  /** Force HTTPS: redirect http:// requests. Missing means yes. */
+  https?: boolean;
+  /** Send Strict-Transport-Security. Missing means yes. */
+  hsts?: boolean;
 }
 
 const PAGE = (title: string, body: string) =>
@@ -54,11 +59,11 @@ export function createEdge(p: Platform, opts: { cacheMs?: number } = {}) {
     return t!;
   };
 
-  const headers = (path: string, extra: Record<string, string> = {}) => ({
+  const headers = (path: string, hsts: boolean, extra: Record<string, string> = {}) => ({
     'content-type': contentTypeFor(path),
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'strict-origin-when-cross-origin',
-    ...(p.config.env === 'prod' ? { 'strict-transport-security': 'max-age=31536000' } : {}),
+    ...(hsts ? { 'strict-transport-security': 'max-age=31536000' } : {}),
     ...extra
   });
 
@@ -66,14 +71,21 @@ export function createEdge(p: Platform, opts: { cacheMs?: number } = {}) {
 
   app.on(['GET', 'HEAD'], '*', async (c) => {
     const host = canonicalHost(c.req.header('host') ?? '');
+    const url = new URL(c.req.url);
+    if (host === p.config.siteDomain || host === `www.${p.config.siteDomain}`) return c.redirect(p.config.websiteUrl, 301);
     const rec = await lookup(host);
     if (!rec) return c.html(PAGE('No site here yet', 'There’s no Makana site at this address.'), 404);
     if (rec.version == null) return c.html(PAGE('Coming soon', 'This site hasn’t been published yet.'), 404);
 
-    const url = new URL(c.req.url);
-    if (p.config.env === 'prod' && rec.primary && host !== rec.primary) {
-      return c.redirect(`https://${rec.primary}${url.pathname}${url.search}`, 301);
+    const prod = p.config.env === 'prod';
+    // The load balancer sends http:// requests here too, marked with X-Forwarded-Proto.
+    const https = rec.https !== false;
+    const plain = (c.req.header('x-forwarded-proto') ?? 'https') === 'http';
+    if (prod && https && plain) return c.redirect(`https://${host}${url.pathname}${url.search}`, 301);
+    if (prod && rec.primary && host !== rec.primary) {
+      return c.redirect(`${plain && !https ? 'http' : 'https'}://${rec.primary}${url.pathname}${url.search}`, 301);
     }
+    const hsts = prod && https && rec.hsts !== false && !plain;
     let path: string;
     try {
       path = decodeURIComponent(url.pathname).replace(/\/{2,}/g, '/');
@@ -95,13 +107,13 @@ export function createEdge(p: Platform, opts: { cacheMs?: number } = {}) {
     const isAsset = file.startsWith('assets/');
     if (body) {
       return new Response(c.req.method === 'HEAD' ? null : new Uint8Array(body), {
-        headers: headers(file, { 'cache-control': isAsset ? 'public, max-age=31536000, immutable' : 'public, max-age=60, s-maxage=300' })
+        headers: headers(file, hsts, { 'cache-control': isAsset ? 'public, max-age=31536000, immutable' : 'public, max-age=60, s-maxage=300' })
       });
     }
     const nf = await p.sites.get(`${base}/404.html`);
     return new Response(nf ? new Uint8Array(nf) : PAGE('Page not found', 'We couldn’t find that page.'), {
       status: 404,
-      headers: headers('404.html', { 'cache-control': 'public, max-age=60' })
+      headers: headers('404.html', hsts, { 'cache-control': 'public, max-age=60' })
     });
   });
 

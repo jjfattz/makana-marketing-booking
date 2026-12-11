@@ -178,6 +178,14 @@ resource "google_storage_bucket_iam_member" "edge_sites" {
   member = google_service_account.sa["edge"].member
 }
 
+# Custom domains: the API creates DNS authorizations, certificates and certificate map entries for customers'
+# own domains (services/api/src/domains.ts). Nothing else may change certificates.
+resource "google_project_iam_member" "api_certificates" {
+  project = var.project_id
+  role    = "roles/certificatemanager.editor"
+  member  = google_service_account.sa["api"].member
+}
+
 # Firebase custom tokens are signed with the service's own account.
 resource "google_service_account_iam_member" "auth_sign_tokens" {
   service_account_id = google_service_account.sa["auth"].name

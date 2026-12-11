@@ -25,13 +25,14 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (75 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (84 tests).
 
 | Area | State |
 |---|---|
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). Needs a fresh side-by-side check against the mockup |
+| Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
 | Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. 3D Secure challenges are handled (the overlay and the payment page). Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists, allowed sites and partner credit for embeds (#19) |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
@@ -67,9 +68,8 @@ editor (checked earlier).
 4. ~~Stripe Connect Express for real~~ Done (#6). Before launch: run it once with Stripe test keys, confirm the
    merchant-of-record choice for resale (`on_behalf_of` = the seller) with Stripe, and add the "Send Stripe onboarding
    link" button to the HQ Accounts drawer (#10).
-5. **Custom domains**: DNS checks, certificates, the Domains & SSL tab, the "Domain or SSL problem" alert. #7
-   Also: redirect the bare `makana.marketing` to `makanamarketing.com` and reserve handles such as `www`, `app`,
-   `api` and `help` (see "Domains" in `docs/product-notes.md`).
+5. ~~Custom domains~~ Done (#7), with the bare `makana.marketing` redirect and reserved handles. Before launch: try
+   one real domain against Certificate Manager on the first deploy (see "Custom domains" in `infra/README.md`).
 6. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
 7. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
    decision on how Makana collects plan fees. #9
@@ -203,4 +203,32 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
     comparing `amount_refunded` with what the order already has.
   - Locally `FakePayments` does all of this in memory: account links return straight to Settings with onboarding
     finished, `pm_card_authenticationRequired` asks for 3D Secure, and the seed's accounts keep their seeded status.
+- **Custom domains** (`services/api/src/domains.ts`; adapters in `packages/platform/src/domains.ts`). A business's
+  domain points at the same load balancer as `*.makana.marketing`: an apex gets A and AAAA records at the load
+  balancer's addresses (`LB_IPV4`, `LB_IPV6`; AAAA is recommended, not required), a subdomain such as www a CNAME to
+  the site's free address. A TXT record (`_makana.<domain>` = `makana-verify=<token>`, one per domain and its www)
+  proves ownership, so nobody can claim a domain that already points at Makana. Each host gets a Certificate Manager
+  DNS authorization (its `_acme-challenge` CNAME is shown with the other records), a managed certificate and an entry
+  in the load balancer's certificate map (`CERT_MAP`); the URL map already sends unknown hosts to the edge.
+  - **States**: `pending-dns` → (every required record found) `issuing-certificate` → (Google issues it)
+    `active`, when `hosts/<host>` is written and the edge serves it. `error` is a failed certificate, or a live domain
+    whose records stopped pointing at Makana for 3 checks in a row (one bad lookup never takes a site down). A live
+    domain with a problem stays served. The TXT record may be removed after verification; the certificate CNAME must
+    stay (renewals use it).
+  - **Checks**: pending domains every job run (every 5 minutes; hourly after 3 days), issuing ones every run, live
+    ones hourly. "Check again" and HQ's Retry check at once and replace a failed certificate. Records with extra
+    values (an old host's A record) count as not found and say what to remove.
+  - **Primary**: a new domain becomes primary once live (the free address until then); the edge 301s every other
+    host of the site to the primary. Removing the primary falls back to the free address. Removed domains' certificates
+    are deleted in the background (`domainCleanup/<host>`), retried by the job runner.
+  - **Force HTTPS and HSTS** are per site and travel on the host records. Plain HTTP for customer hosts reaches the
+    edge (Makana's own hosts redirect at the load balancer), which redirects unless Force HTTPS is off.
+  - **Alerts** ("Domain or SSL problem"): a failed certificate, a live domain that broke, and once when a domain is
+    still waiting on DNS after 3 days. Going live is a dashboard notification for everyone.
+  - **Locally** DNS answers come from `devDns/<name>` documents and certificates are issued a minute after they're
+    requested (`LocalDns`, `LocalCertificates`). `POST http://localhost:8787/dev/dns {"host":"<the domain>"}` adds the
+    records a connected domain asks for; `DEV_DNS=system` looks up real DNS instead. The seed connects the sample
+    domains through the same API.
+- **Reserved handles**: free addresses that look like Makana's own (`RESERVED_HANDLES`, plus `makana-<reserved>`) are
+  refused when creating a site and when HQ approves a request, and skipped when a handle is made from a name.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

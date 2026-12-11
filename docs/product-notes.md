@@ -19,15 +19,16 @@ so keeping them apart means a bad site can't get `makanamarketing.com` flagged b
 filters, and the sites can't share cookies with the dashboard. It's the same split as Shopify (`myshopify.com`) and
 GitHub (`github.io`).
 
-In code, these come from `DASHBOARD_URL`, `API_URL` and `SITE_DOMAIN` (`packages/platform`) and the Terraform
-variables `app_domain`, `api_domain`, `site_domain` and `mail_from`. Sample people and businesses keep invented
+In code, these come from `DASHBOARD_URL`, `API_URL`, `SITE_DOMAIN` and `WEBSITE_URL` (`packages/platform`) and the
+Terraform variables `app_domain`, `api_domain`, `site_domain`, `main_domain` and `mail_from`. Sample people and businesses keep invented
 `.example` addresses (`jordan@makana.example`, `kaiocean.example`) so seed data can never email a real inbox.
 
-Still to do before launch (the first two are in #7, the rest in #31):
-- Redirect the bare `makana.marketing` (and `www.makana.marketing`) to `makanamarketing.com`. Today the load balancer
-  sends it to the site edge, which has no site for it.
-- Reserve handles that would look like Makana's own pages (`www`, `app`, `api`, `admin`, `help`, `support`, `mail`,
-  `status`, `login`, `makana` and similar) so no business can claim them.
+Done in #7: the bare `makana.marketing` and `www.makana.marketing` redirect (301) to `https://makanamarketing.com`
+(load balancer host rules, and the edge as a fallback), and handles that would look like Makana's own (`www`, `app`,
+`api`, `admin`, `help`, `support`, `mail`, `status`, `login`, `makana`, `makana-help` and the rest of
+`RESERVED_HANDLES` in `packages/core/src/util.ts`) can't be chosen as a free address.
+
+Still to do before launch (#31):
 - Build the public website at `makanamarketing.com`; nothing in this repo serves it yet.
 - Authenticate `makanamarketing.com` in SendGrid (SPF, DKIM, DMARC) and add the deploy's DNS records at Namecheap.
 

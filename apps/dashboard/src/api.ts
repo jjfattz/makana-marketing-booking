@@ -205,12 +205,37 @@ export interface Media {
   alt: string;
   createdAt: string;
 }
+export interface DnsRecord {
+  type: 'A' | 'AAAA' | 'CNAME' | 'TXT';
+  name: string;
+  value: string;
+  purpose: 'point' | 'verify' | 'certificate';
+  required: boolean;
+  found: boolean;
+  other: string[];
+}
+export interface SiteDomain {
+  host: string;
+  primary: boolean;
+  status: 'pending-dns' | 'issuing-certificate' | 'active' | 'error';
+  managed: boolean;
+  token?: string;
+  records?: DnsRecord[];
+  addedAt?: string;
+  checkedAt?: string | null;
+  verifiedAt?: string | null;
+  certAt?: string | null;
+  liveAt?: string | null;
+  certExpiresAt?: string | null;
+  problem?: string | null;
+}
 export interface Site {
   id: string;
   name: string;
   handle: string;
   status: string;
-  domains: { host: string; primary: boolean; status: string; managed: boolean }[];
+  domains: SiteDomain[];
+  security?: { forceHttps: boolean; hsts: boolean };
   mainThemeId: string;
   liveVersion: number | null;
   publishedAt: string | null;
