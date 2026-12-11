@@ -19,6 +19,14 @@ interface Quote {
   lines: { tickets: { id: string; name: string; price: number; qty: number }[]; addons: { id: string; name: string; price: number; qty: number }[]; fees: { name: string; amount: number }[]; rules: { name: string; amount: number }[]; guests: number; seats: number; total: number }[];
   totals: { sub: number; add: number; fees: number; adjust: number; discount: number; tax: number; total: number; guests: number };
   taxes: { name: string; rate: number }[];
+  discounts: { kind: 'promo' | 'auto'; id: string; name: string; code: string; amount: number }[];
+  promo: string;
+  promoError: string;
+  promoNote: string;
+  giftcards: { code: string; masked: string; amount: number; balance: number }[];
+  giftError: string;
+  /** What's left to pay after gift cards. */
+  due: number;
 }
 type FullTour = Tour & { tickets: { id: string; name: string; desc: string; price: number; on: boolean; seat: boolean; idCheck: boolean }[]; addons: { id: string; on: boolean }[]; questions: { id: string; label: string; type: string; per: string; req: boolean; help: string; options: string[] }[]; priceUnit: 'person' | 'group'; groupSize: number; groupMax: number; extraGuest: number; source: 'own' | 'resale'; resale: { supplier: string } };
 type Pay = 'link' | 'card' | 'cash' | 'later';
@@ -61,6 +69,8 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
   const [dialog, setDialog] = useState<null | Pay | 'links'>(null);
   const [done, setDone] = useState<null | { order: Order; kind: Pay }>(null);
   const [openLinks, setOpenLinks] = useState(0);
+  const [promo, setPromo] = useState('');
+  const [gifts, setGifts] = useState<string[]>([]);
   const t = tours.find((x) => x.id === tourId) ?? tours[0]!;
   const unit = t.priceUnit === 'group';
   const room = unit && t.extraGuest ? Math.max(0, (t.groupMax ?? t.groupSize) - t.groupSize) : 0;
@@ -99,11 +109,11 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
   const addonQty = useMemo(() => Object.fromEntries(tourAddons.filter((x) => adds[x.id]).map((x) => [x.id, x.per === 'guest' ? (unit ? t.groupSize + (qty.extra ?? 0) : seated) : 1])), [adds, seated, tourAddons, unit, t.groupSize, qty]);
   const line = tm && date ? { tourId: t.id, date, time: tm, tickets: Object.fromEntries(Object.entries(qty).filter(([, n]) => n > 0)), addons: addonQty } : null;
   const [quote, setQuote] = useState<Quote | null>(null);
-  const lineKey = JSON.stringify(line);
+  const lineKey = JSON.stringify([line, promo, gifts, cust?.id]);
   useEffect(() => {
     if (!line || !guests) return setQuote(null);
     const ctl = new AbortController();
-    const tm2 = setTimeout(() => api<Quote>('POST', a('/quote'), { lines: [line] }, { signal: ctl.signal }).then(setQuote, () => {}), 120);
+    const tm2 = setTimeout(() => api<Quote>('POST', a('/quote'), { lines: [line], promo, giftCards: gifts, customerId: cust?.id }, { signal: ctl.signal }).then(setQuote, () => {}), 120);
     return () => {
       clearTimeout(tm2);
       ctl.abort();
@@ -111,7 +121,9 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
   }, [lineKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = quote?.totals.total ?? 0;
-  const ready = !!tm && !!cust && guests > 0 && !!quote;
+  const due = quote?.due ?? total;
+  const byGift = !!quote?.giftcards.length && due <= 0;
+  const ready = !!tm && !!cust && guests > 0 && !!quote && !quote.promoError && !quote.giftError;
   const bookingQs = t.questions.filter((q) => q.per === 'booking');
   const guestQ = t.questions.find((q) => q.per === 'guest');
   const catNames = ['All', ...cats.filter((c) => tours.some((x) => x.categoryIds.includes(c.id))).map((c) => c.name)];
@@ -124,7 +136,7 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
   });
   const lineOut = line ? { ...line, answers } : null;
   const order = async (extra: Record<string, unknown>) => {
-    const r = await api<{ order: Order }>('POST', a('/orders'), { customerId: cust!.id, lines: [lineOut], pay: dialog ?? pay, ...extra });
+    const r = await api<{ order: Order }>('POST', a('/orders'), { customerId: cust!.id, lines: [lineOut], pay: dialog ?? pay, promo, giftCards: gifts, ...extra });
     return r.order;
   };
   const finish = (o: Order, kind: Pay) => {
@@ -135,6 +147,8 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
   const reset = () => {
     setDone(null);
     setCust(null);
+    setPromo('');
+    setGifts([]);
     setQty(unit ? { unit: 1 } : Object.fromEntries(tickets.map((x, i) => [x.id, i === 0 ? 2 : 0])));
     setAdds({});
     setAnswers({});
@@ -143,6 +157,14 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
   const sendLink = async () => {
     try {
       finish(await order({}), 'link');
+    } catch (e) {
+      toast((e as Error).message, 'alert');
+    }
+  };
+  /** Gift cards cover everything: place the order as paid. */
+  const payByGift = async () => {
+    try {
+      finish(await order({}), 'cash');
     } catch (e) {
       toast((e as Error).message, 'alert');
     }
@@ -317,7 +339,7 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
         <section className="card" style={{ position: 'sticky', top: 'calc(var(--top-h) + 16px)' }}>
           <div className="card-h">
             <h2>Order</h2>
-            {tm && pay === 'link' && <Pill tone="warn">Seats held {setup.holdMinutes}:00</Pill>}
+            {tm && pay === 'link' && !byGift && <Pill tone="warn">Seats held {setup.holdMinutes}:00</Pill>}
           </div>
           <div className="card-b stack">
             <div className="field">
@@ -379,6 +401,12 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
                   <span>{usd2(x.amount)}</span>
                 </div>
               ))}
+              {quote?.discounts.map((x) => (
+                <div key={`${x.kind}-${x.id}`}>
+                  <span>{x.name}</span>
+                  <span>−{usd2(x.amount)}</span>
+                </div>
+              ))}
               {quote && (
                 <div className="muted">
                   <span>{quote.taxes.map((x) => `${x.name} ${+(x.rate * 100).toFixed(3)}%`).join(' + ') || 'Tax'}</span>
@@ -389,28 +417,73 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
                 <span>Total</span>
                 <span>{quote ? usd2(total) : '—'}</span>
               </div>
+              {quote && quote.giftcards.length > 0 && (
+                <>
+                  {quote.giftcards.map((g) => (
+                    <div key={g.code} className="muted">
+                      <span>Gift card {g.masked}</span>
+                      <span>−{usd2(g.amount)}</span>
+                    </div>
+                  ))}
+                  <div style={{ fontWeight: 600 }}>
+                    <span>Due now</span>
+                    <span>{usd2(due)}</span>
+                  </div>
+                </>
+              )}
             </div>
-            <div className="stack sm">
-              {(
-                [
-                  ['link', 'Send payment link', `Text + email · seats held for ${setup.holdMinutes} min, then released`],
-                  ['card', 'Charge card now', 'Card read back by phone through Stripe (MOTO)'],
-                  ['cash', 'Cash or check at the desk', 'Marks the order paid'],
-                  ...(setup.payLater ? [['later', 'Reserve, pay on arrival', 'Needs manager approval']] : [])
-                ] as [Pay, string, string][]
-              ).map(([k, l, s]) => (
-                <Opt key={k} name="pay" on={pay === k} onPick={() => setPay(k)} title={l} sub={s} />
-              ))}
-            </div>
-            <Btn kind="primary" size="lg" cls="block" disabled={!ready} onClick={() => (pay === 'link' ? sendLink() : setDialog(pay))}>
-              {pay === 'link' ? `Send link · ${usd2(total)}` : pay === 'card' ? `Charge ${usd2(total)}` : pay === 'cash' ? `Take cash · ${usd2(total)}` : 'Reserve seats'}
+            <CodeField
+              label="Promo code"
+              icon="tag"
+              max={1}
+              placeholder="MAHALO10"
+              codes={promo ? [[promo, promo]] : []}
+              error={quote?.promoError ?? ''}
+              note={quote?.promoNote ?? ''}
+              onAdd={(c) => setPromo(c.toUpperCase())}
+              onRemove={() => setPromo('')}
+            />
+            <CodeField
+              label="Gift card"
+              icon="gift"
+              max={5}
+              placeholder="XXXX-XXXX"
+              codes={gifts.map((c) => {
+                const g = quote?.giftcards.find((x) => x.code === c);
+                return [c, g ? `${g.masked} · ${usd2(g.amount)} of ${usd2(g.balance)}` : c] as [string, string];
+              })}
+              error={quote?.giftError ?? ''}
+              note=""
+              onAdd={(c) => {
+                // Same shape as the server's codes: "7kq2 m4xd" → "7KQ2-M4XD".
+                const k = c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                setGifts([...new Set([...gifts, k.length === 8 ? `${k.slice(0, 4)}-${k.slice(4)}` : k])]);
+              }}
+              onRemove={(c) => setGifts(gifts.filter((x) => x !== c))}
+            />
+            {!byGift && (
+              <div className="stack sm">
+                {(
+                  [
+                    ['link', 'Send payment link', `Text + email · seats held for ${setup.holdMinutes} min, then released`],
+                    ['card', 'Charge card now', 'Card read back by phone through Stripe (MOTO)'],
+                    ['cash', 'Cash or check at the desk', 'Marks the order paid'],
+                    ...(setup.payLater ? [['later', 'Reserve, pay on arrival', 'Needs manager approval']] : [])
+                  ] as [Pay, string, string][]
+                ).map(([k, l, s]) => (
+                  <Opt key={k} name="pay" on={pay === k} onPick={() => setPay(k)} title={l} sub={s} />
+                ))}
+              </div>
+            )}
+            <Btn kind="primary" size="lg" cls="block" disabled={!ready} onClick={() => (byGift ? payByGift() : pay === 'link' ? sendLink() : setDialog(pay))}>
+              {byGift ? 'Pay with gift card' : pay === 'link' ? `Send link · ${usd2(due)}` : pay === 'card' ? `Charge ${usd2(due)}` : pay === 'cash' ? `Take cash · ${usd2(due)}` : 'Reserve seats'}
             </Btn>
             {setup.payments.status !== 'enabled' && (pay === 'card' || pay === 'link') && <p className="notice">Card payments need Stripe connected in Settings → Payments.</p>}
           </div>
         </section>
       </div>
-      {dialog === 'card' && cust && <ChargeModal cust={cust} total={total} setup={setup} onClose={() => setDialog(null)} onCharge={async (pm) => finish(await order(pm), 'card')} />}
-      {dialog === 'cash' && <CashModal total={total} onClose={() => setDialog(null)} onPaid={async (kind, received) => finish(await order({ cash: { kind, received } }), 'cash')} />}
+      {dialog === 'card' && cust && <ChargeModal cust={cust} total={due} setup={setup} onClose={() => setDialog(null)} onCharge={async (pm) => finish(await order(pm), 'card')} />}
+      {dialog === 'cash' && <CashModal total={due} onClose={() => setDialog(null)} onPaid={async (kind, received) => finish(await order({ cash: { kind, received } }), 'cash')} />}
       {dialog === 'later' && <ReserveModal approvers={setup.approvers} onClose={() => setDialog(null)} onReserve={async (ask, reason) => finish(await order({ approval: { ask, reason } }), 'later')} />}
       {dialog === 'links' && <PayLinksModal onClose={() => setDialog(null)} />}
       {done?.kind === 'link' && <LinkSentModal order={done.order} onClose={reset} onView={() => go(`${base}/orders/${done.order.id}`)} />}
@@ -447,6 +520,49 @@ function PosScreen({ tours, cats, addons, setup, preCustomer, rep, base }: { tou
         </Modal>
       )}
     </>
+  );
+}
+
+/** A code box (promo code, gift card) with the codes already added as chips. */
+function CodeField({ label, icon, placeholder, max, codes, error, note, onAdd, onRemove }: { label: string; icon: string; placeholder: string; max: number; codes: [string, string][]; error: string; note: string; onAdd: (code: string) => void; onRemove: (code: string) => void }) {
+  const [v, setV] = useState('');
+  const add = () => {
+    if (!v.trim()) return;
+    onAdd(v.trim());
+    setV('');
+  };
+  return (
+    <div className="field">
+      <label>{label}</label>
+      {codes.length < max && (
+        <div className="row tight" style={{ flexWrap: 'nowrap' }}>
+          <input className="in" style={{ flex: 1, minWidth: 0 }} placeholder={placeholder} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <Btn disabled={!v.trim()} onClick={add}>
+            Apply
+          </Btn>
+        </div>
+      )}
+      {codes.length > 0 && (
+        <div className="chips-x">
+          {codes.map(([k, l]) => (
+            <span className="chip" key={k}>
+              <Icon n={icon} cls="sm" />
+              {l}
+              <button type="button" aria-label={`Remove ${k}`} onClick={() => onRemove(k)}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {error ? (
+        <p className="notice" role="alert" style={{ color: 'var(--danger)' }}>
+          {error}
+        </p>
+      ) : note ? (
+        <p className="notice">{note}</p>
+      ) : null}
+    </div>
   );
 }
 

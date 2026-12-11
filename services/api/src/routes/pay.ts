@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { fmtDay, fmtLong, money, nowIso, time12, type Account, type Booking, type Order, type Tour } from '@makana/core';
 import { clientIp, type Platform } from '@makana/platform';
 import { P, readToken } from '../lib.ts';
-import { chargeCard, guestWords, manageKey, markPaid, settingsOf } from '../booking.ts';
+import { chargeCard, guestWords, manageKey, markPaid, maskCard, settingsOf } from '../booking.ts';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const deviceOf = (ua: string) => (/iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /android/i.test(ua) ? 'Android' : /mac os/i.test(ua) ? 'Mac' : /windows/i.test(ua) ? 'Windows' : 'Browser');
@@ -42,12 +42,14 @@ function summary(o: Order) {
     )
     .join('');
   const t = o.totals;
+  const gift = (o.giftcards ?? []).reduce((s, g) => s + g.amount, 0);
   return `${rows}
     ${t.fees ? `<div class="ln sm muted"><span>Fees</span><span>${money(t.fees, true)}</span></div>` : ''}
     ${t.adjust ? `<div class="ln sm muted"><span>Adjustments</span><span>${money(t.adjust, true)}</span></div>` : ''}
-    ${t.discount ? `<div class="ln sm muted"><span>Discount</span><span>${money(-t.discount, true)}</span></div>` : ''}
+    ${o.discounts?.length ? o.discounts.map((d) => `<div class="ln sm muted"><span>${esc(d.name)}</span><span>${money(-d.amount, true)}</span></div>`).join('') : t.discount ? `<div class="ln sm muted"><span>Discount</span><span>${money(-t.discount, true)}</span></div>` : ''}
     ${t.tax ? `<div class="ln sm muted"><span>Taxes</span><span>${money(t.tax, true)}</span></div>` : ''}
-    ${o.paid ? `<div class="ln sm muted"><span>Already paid</span><span>${money(-o.paid, true)}</span></div>` : ''}
+    ${(o.giftcards ?? []).map((g) => `<div class="ln sm muted"><span>Gift card ${esc(maskCard(g.code))}</span><span>${money(-g.amount, true)}</span></div>`).join('')}
+    ${o.paid - gift ? `<div class="ln sm muted"><span>Already paid</span><span>${money(-(o.paid - gift), true)}</span></div>` : ''}
     <div class="ln tot"><span>Due now</span><span>${money(t.total - o.paid, true)}</span></div>`;
 }
 

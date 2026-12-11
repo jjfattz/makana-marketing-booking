@@ -388,12 +388,19 @@ export function OrderPage({ id }: { id: string }) {
                   <span>{usd2(t.adjust)}</span>
                 </div>
               )}
-              {t.discount > 0 && (
-                <div>
-                  <span>Discount{o.promo ? ` · ${o.promo}` : ''}</span>
-                  <span>−{usd2(t.discount)}</span>
-                </div>
-              )}
+              {o.discounts?.length
+                ? o.discounts.map((d) => (
+                    <div key={`${d.kind}-${d.id}`}>
+                      <span>{d.name}</span>
+                      <span>−{usd2(d.amount)}</span>
+                    </div>
+                  ))
+                : t.discount > 0 && (
+                    <div>
+                      <span>Discount{o.promo ? ` · ${o.promo}` : ''}</span>
+                      <span>−{usd2(t.discount)}</span>
+                    </div>
+                  )}
               <div>
                 <span>{o.lines.some((l) => l.taxRate !== undefined) ? 'Tax' : `Tax ${+(o.taxRate * 100).toFixed(3)}%`}</span>
                 <span>{usd2(t.tax)}</span>
@@ -406,6 +413,12 @@ export function OrderPage({ id }: { id: string }) {
                 <span>Paid</span>
                 <span>{usd2(o.paid)}</span>
               </div>
+              {(o.giftcards ?? []).map((g) => (
+                <div key={g.id} className="muted">
+                  <span>Gift card •••• {g.code.slice(-4)}{g.returned ? ` · ${usd2(g.returned)} returned` : ''}</span>
+                  <span>{usd2(g.amount)}</span>
+                </div>
+              ))}
               {o.refunded > 0 && (
                 <div>
                   <span>Refunded</span>

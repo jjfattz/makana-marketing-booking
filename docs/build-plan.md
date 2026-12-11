@@ -23,7 +23,7 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-10)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (50 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (55 tests).
 
 | Area | State |
 |---|---|
@@ -33,7 +33,8 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
 | Partners & resale (resellers, suppliers, commissions, payouts) | Built for partners inside one account. The cross-account network directory is planned |
-| Promotions (promo codes, automatic discounts, gift cards), Reports, Notifications | Built as management screens. **Discounts are not applied to orders yet** (see below) |
+| Promotions (promo codes, automatic discounts, gift cards) | Built and applied to orders: promo code and gift card fields in Point of sale, automatic discounts in every quote, uses and limits counted, gift cards redeemed as payment. Guest checkout passes `promo` and `giftCards` to `placeOrder` once #5 lands. "Selected days" automatic discounts have no days to pick yet, so they never match |
+| Reports, Notifications | Built |
 | Settings: business, profile, team & roles, email & SMS, payments, taxes & fees, notification rules, policies & waivers, developers & API, plan, audit log | Built and compared with the mockup section by section |
 | Webhooks | Built. Signed events for orders, bookings, check-in, customers and availability (list and payloads at the top of `services/api/src/webhooks.ts`), retries, 7-day success rate and Healthy / Retrying / Failing in Settings → Developers. The seed's two endpoints and the retrying Zapier send are sample data |
 | Guest emails and texts | Templates with real variables (guests, meeting point, check-in time, signed "manage booking" link to `/b/:token`) |
@@ -56,8 +57,8 @@ Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request
 editor (checked earlier).
 
 ### Beta blockers
-1. **Apply discounts to orders**: promo field in POS and checkout, automatic discounts, gift cards. #3
-2. ~~**HQ Access requests page**~~: done (#4). Creating a Stripe connected account during approval waits on #6 and
+1. ~~Apply discounts to orders~~ Done (#3). The website checkout still needs its promo code and gift card fields (#5).
+2. ~~HQ Access requests page~~ Done (#4). Creating a Stripe connected account during approval waits on #6 and
    shows as "Planned" in the provisioning dialog.
 3. **Guest booking on customer websites**: `<makana-calendar>` / `<makana-book>`, public availability, holds, Stripe
    Elements checkout through `placeOrder`. #5
@@ -137,6 +138,18 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   Events are sent from the booking service (`booking.ts`) and the session routes, so every way in (dashboard, API keys,
   guest pages) sends them; a failed send never fails the change that raised it. Orders the seed places are `quiet` and send nothing.
   `booking.updated` carries a `change` (`confirmed`, `rescheduled`, `cancelled`, `details`), since there is no separate cancelled event.
+- **Discounts** (`discountsFor` in `packages/core/src/calc.ts`, applied in `quote`): they come off tickets, add-ons and
+  pricing rules, never fees, and tax is charged after them. Only the biggest automatic discount applies; a promo code
+  is added to it when that discount "combines with codes", otherwise whichever saves more wins (the order is placed
+  without the code and the quote says why). Booked-ahead, group-size and not-filling discounts look at each booking;
+  more-than-one-tour and first-booking ones at the whole order. A fixed amount comes off each matching booking, or once
+  for the order. Each discount is its own line on the order (`order.discounts`); the order keeps that discount through
+  reschedules, and lines added to an order later get none. A code is counted when the order is placed (in a
+  transaction, so the last use of a limited code can't be taken twice) and given back if the card is declined.
+- **Gift cards are a payment, not a discount**: tax is unchanged, and the amount is part of `paid`
+  (`order.giftcards`). Cards are checked, the card charged for the rest, then the balances taken in one transaction;
+  a failure undoes the steps before it. Refunds go back to the card or cash first and the rest back onto the gift
+  cards. Turning off Gift cards in Settings → Payments stops redeeming them.
 - **Account provisioning reports each step.** `createAccount` (`services/api/src/routes/hq.ts`) returns what each step
   did (`done`, `failed`, `skipped` or `planned`), and HQ shows exactly that. Only creating the workspace can fail the
   whole call; a website or email that fails leaves a working account. Approving a request checks the free address

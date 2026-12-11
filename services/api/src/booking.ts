@@ -14,6 +14,7 @@ import {
   taxRatesFor,
   channelLabel,
   dayIn,
+  discountsFor,
   fmtDay,
   fmtLong,
   instant,
@@ -21,6 +22,9 @@ import {
   newId,
   nowIso,
   priceLine,
+  promoChannel,
+  promoCode,
+  promoProblem,
   refundPct,
   sessionKey,
   sessionsOn,
@@ -29,6 +33,8 @@ import {
   ticketsOf,
   type Account,
   type Addon,
+  type AppliedDiscount,
+  type AutoDiscount,
   type Booking,
   type Customer,
   type DayKey,
@@ -41,6 +47,7 @@ import {
   type Order,
   type OrderLine,
   type Partner,
+  type Promo,
   type SessionOverride,
   type Site,
   type TimelineEntry,
@@ -246,7 +253,12 @@ export interface OrderRequest {
   method?: string;
   paymentId?: string;
   approval?: { ask: string; reason: string };
+  /** A promo code to apply. One that can't be used fails the order. */
   promo?: string;
+  /** Gift card codes to pay with first; the rest is paid the way `pay` says. */
+  giftCards?: string[];
+  /** Charges a card for what gift cards don't cover (pay: 'card'). Runs after every check, before anything is written. */
+  charge?: (amount: number, description: string) => Promise<{ id: string; method: string }>;
   by: { name: string; uid?: string };
   /** Seed only. */
   createdAt?: string;
@@ -265,11 +277,23 @@ async function nextNumber(p: Platform, a: string): Promise<number> {
   });
 }
 
-/** Prices lines and checks there are seats. Returns everything needed to write the order. */
-export async function quote(p: Platform, a: string, lines: LineRequest[], o: { force?: boolean; ignoreBookings?: string[]; today?: DayKey } = {}) {
-  const [acct, settings, tours, addonLib] = await Promise.all([accountOf(p, a), settingsOf(p, a), p.db.list<Tour>(P.tours(a)), p.db.list<Addon>(P.addons(a))]);
+/** A sale being quoted: where it comes from, who it's for and the promo code typed, so discounts can be worked out. */
+export interface SaleInfo {
+  channel: Order['channel'];
+  promo?: string;
+  customer?: Pick<Customer, 'id' | 'orders'> | null;
+}
+
+/**
+ * Prices lines and checks there are seats. Returns everything needed to write the order.
+ * With `sale`, promo codes and automatic discounts are applied; without it (payments, reschedules,
+ * lines added to an order) there are none.
+ */
+export async function quote(p: Platform, a: string, lines: LineRequest[], o: { force?: boolean; ignoreBookings?: string[]; today?: DayKey; sale?: SaleInfo } = {}) {
+  const [acct, settings, tours, addonLib, autos] = await Promise.all([accountOf(p, a), settingsOf(p, a), p.db.list<Tour>(P.tours(a)), p.db.list<Addon>(P.addons(a)), o.sale ? p.db.list<AutoDiscount>(P.autos(a)) : Promise.resolve([])]);
   const today = o.today ?? todayFor(acct);
-  const priced: { req: LineRequest; tour: Tour; line: ReturnType<typeof priceLine>; cap?: number; taken?: number }[] = [];
+  const fillAuto = autos.some((x) => x.on && x.cond === 'fill');
+  const priced: { req: LineRequest; tour: Tour; line: ReturnType<typeof priceLine>; fill: number | null; cap?: number; taken?: number }[] = [];
   for (const req of lines) {
     const tour = tours.find((t) => t.id === req.tourId);
     if (!tour) throw badRequest('That tour no longer exists');
@@ -293,16 +317,117 @@ export async function quote(p: Platform, a: string, lines: LineRequest[], o: { f
       fill = dep.cap ? dep.booked / dep.cap : null;
       prices = dep.prices;
       seatsBefore = { cap: dep.cap, taken };
+    } else if (o.sale && fillAuto) {
+      // Previews skip the seat check, but a "departure not filling" discount still needs to know how full it is.
+      const dep = (await departures(p, a, req.date, req.date, { tourId: tour.id, tours })).find((d) => d.time === req.time);
+      fill = dep?.cap ? dep.booked / dep.cap : null;
     }
-    priced.push({ req, tour, line: priceLine({ ...tour, fees: feesFor(settings, tour.id) }, { ...req, addons: req.addons ?? {} }, addonLib, { today, fill, prices }), ...seatsBefore });
+    priced.push({ req, tour, fill, line: priceLine({ ...tour, fees: feesFor(settings, tour.id) }, { ...req, addons: req.addons ?? {} }, addonLib, { today, fill, prices }), ...seatsBefore });
   }
+  // Discounts: the promo code typed and any automatic discounts that match.
+  let promo: Promo | null = null;
+  let promoError = '';
+  let promoNote = '';
+  let discounts: AppliedDiscount[] = [];
+  if (o.sale) {
+    const code = promoCode(o.sale.promo ?? '');
+    if (code) {
+      promo = (await p.db.list<Promo>(P.promos(a), { where: [['code', '==', code]], limit: 1 }))[0] ?? null;
+      if (!promo) promoError = `${code} isn’t a valid promo code`;
+      else {
+        const customerUses = promo.perCustomer != null && o.sale.customer ? (await p.db.list<Order>(P.orders(a), { where: [['customerId', '==', o.sale.customer.id]] })).filter((x) => x.promo === promo!.code && x.status !== 'cancelled').length : 0;
+        promoError = promoProblem(promo, { today, channel: promoChannel(o.sale.channel), customerUses });
+      }
+    }
+    const d = discountsFor(
+      priced.map((x) => ({ tourId: x.tour.id, source: x.tour.source, date: x.req.date, guests: x.line.guests, sub: x.line.sub, add: x.line.add, adjust: x.line.adjust, fill: x.fill })),
+      { today, promo: promo && !promoError ? promo : null, autos, firstOrder: o.sale.customer ? o.sale.customer.orders === 0 : null }
+    );
+    discounts = d.discounts;
+    promoError ||= d.promoProblem;
+    promoNote = d.promoNote;
+  }
+  const discount = discounts.reduce((s, d) => s + d.amount, 0);
   // One rate for the order when every tour shares it; otherwise each line keeps its own.
   const rates = priced.map((x) => taxRateOf(settings, x.tour.id));
   const taxRate = rates.length && rates.every((r) => r === rates[0]) ? rates[0]! : taxRateOf(settings);
   const lineRate = (i: number) => (rates[i] === taxRate ? undefined : rates[i]);
-  const totals = totalsOf(priced.map((x, i) => ({ sub: x.line.sub, add: x.line.add, fee: x.line.fee, adjust: x.line.adjust, guests: x.line.guests, taxRate: lineRate(i) })), taxRate);
+  const totals = totalsOf(priced.map((x, i) => ({ sub: x.line.sub, add: x.line.add, fee: x.line.fee, adjust: x.line.adjust, guests: x.line.guests, taxRate: lineRate(i) })), taxRate, discount);
   const taxes = [...new Map(priced.flatMap((x) => taxRatesFor(settings, x.tour.id)).map((r) => [r.id, { name: r.name, rate: r.rate }])).values()];
-  return { acct, settings, tours, priced, totals, today, taxRate, lineRate, taxes };
+  return { acct, settings, tours, priced, totals, today, taxRate, lineRate, taxes, discounts, promo: promo && !promoError && discounts.some((d) => d.kind === 'promo') ? promo : null, promoError, promoNote };
+}
+
+/* ---------- gift cards as payment ---------- */
+
+/** "7kq2 m4xd" or "7KQ2M4XD" → "7KQ2-M4XD". */
+export const giftCardCode = (s: string) => {
+  const c = s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c;
+};
+export const maskCard = (code: string) => `•••• ${code.slice(-4)}`;
+
+/** How much each gift card pays toward an amount, in the order given. Throws when a card can't be used. */
+export async function planGiftCards(p: Platform, a: string, codes: string[], amount: number, today: DayKey, settings?: AccountSettings) {
+  const list = [...new Set(codes.map(giftCardCode).filter(Boolean))];
+  if (!list.length) return [];
+  const s = settings ?? (await settingsOf(p, a));
+  if (!s.payments.methods.giftcards) throw badRequest('Gift cards aren’t accepted. Turn them on in Settings → Payments & payouts.');
+  const out: { id: string; code: string; amount: number; balance: number }[] = [];
+  let left = amount;
+  for (const code of list) {
+    const g = (await p.db.list<GiftCard>(P.giftcards(a), { where: [['code', '==', code]], limit: 1 }))[0];
+    if (!g) throw badRequest(`${code} isn’t a gift card code`);
+    if (g.disabled) throw badRequest(`Gift card ${maskCard(g.code)} is disabled`);
+    if (g.expiresAt && g.expiresAt < today) throw badRequest(`Gift card ${maskCard(g.code)} expired on ${fmtDay(g.expiresAt)}`);
+    if (g.balance <= 0) throw badRequest(`Gift card ${maskCard(g.code)} has no balance left`);
+    const use = Math.min(g.balance, left);
+    left -= use;
+    out.push({ id: g.id, code: g.code, amount: use, balance: g.balance });
+  }
+  return out.filter((x) => x.amount > 0);
+}
+
+/** Takes the planned amounts off the gift cards, all or nothing. */
+async function redeemGiftCards(p: Platform, a: string, plan: { id: string; amount: number }[], text: string, at: string) {
+  if (!plan.length) return;
+  await p.db.transaction(async (tx) => {
+    const cards = await Promise.all(plan.map((x) => tx.get<GiftCard>(P.giftcard(a, x.id))));
+    plan.forEach((x, i) => {
+      const g = cards[i];
+      if (!g || g.disabled || g.balance < x.amount) throw conflict('A gift card’s balance changed. Check it and try again.');
+    });
+    plan.forEach((x, i) => {
+      const g = cards[i]!;
+      tx.set(P.giftcard(a, g.id), { ...g, balance: g.balance - x.amount, history: [...g.history, { text, amount: -x.amount, at }], updatedAt: at });
+    });
+  });
+}
+
+/** Puts money back on gift cards an order was paid with, newest card first. Returns what went back. */
+async function returnToGiftCards(p: Platform, a: string, o: Order, amount: number, by: string, at: string) {
+  const used = (o.giftcards ?? []).map((x) => ({ ...x, returned: x.returned ?? 0 }));
+  let left = amount;
+  for (const x of [...used].reverse()) {
+    const give = Math.min(left, x.amount - x.returned);
+    if (give <= 0) continue;
+    await p.db.transaction(async (tx) => {
+      const g = await tx.get<GiftCard>(P.giftcard(a, x.id));
+      if (g) tx.set(P.giftcard(a, g.id), { ...g, balance: g.balance + give, history: [...g.history, { text: `Refund on order #${o.id}${by ? ` by ${by}` : ''}`, amount: give, at }], updatedAt: at });
+    });
+    x.returned += give;
+    left -= give;
+  }
+  return { amount: amount - left, giftcards: used };
+}
+
+/** Counts a promo code use, refusing it when the code ran out in the meantime. */
+async function claimPromo(p: Platform, a: string, id: string, n: 1 | -1) {
+  await p.db.transaction(async (tx) => {
+    const x = await tx.get<Promo>(P.promo(a, id));
+    if (!x) return;
+    if (n > 0 && x.limit != null && x.uses >= x.limit) throw conflict(`${x.code} has been used up`);
+    tx.set(P.promo(a, id), { ...x, uses: Math.max(0, x.uses + n) });
+  });
 }
 
 const genGuests = (tour: Tour, line: ReturnType<typeof priceLine>, lead: string): Guest[] => {
@@ -313,7 +438,9 @@ const genGuests = (tour: Tour, line: ReturnType<typeof priceLine>, lead: string)
 };
 
 export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promise<{ order: Order; bookings: Booking[] }> {
-  const q = await quote(p, a, r.lines, { force: r.force });
+  // Lines added to an existing order keep that order's discounts and don't get new ones.
+  const q = await quote(p, a, r.lines, { force: r.force, sale: r.intoOrder ? undefined : { channel: r.channel, promo: r.promo, customer: r.customer } });
+  if (q.promoError) throw badRequest(q.promoError);
   const { acct, settings } = q;
   const at = r.createdAt ?? nowIso();
   let site: Site | null = null;
@@ -335,37 +462,72 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
   }
   const existing = r.intoOrder ? await p.db.get<Order>(P.order(a, r.intoOrder)) : null;
   if (r.intoOrder && !existing) throw notFound('Order not found');
-  const number = existing?.number ?? (await nextNumber(p, a));
-  const id = String(number);
-  const start = existing?.lines.length ?? 0;
+
+  // Gift cards pay first; the card, cash or link covers the rest.
+  const gifts = await planGiftCards(p, a, r.giftCards ?? [], q.totals.total, q.today, settings);
+  const giftPaid = gifts.reduce((s, g) => s + g.amount, 0);
+  const rest = q.totals.total - giftPaid;
+  const byGift = gifts.length > 0 && rest <= 0;
+  const pay = byGift ? 'paid' : r.pay;
 
   // Payment.
   let status: Order['status'] = 'paid';
   let paid = q.totals.total;
-  let method = r.method ?? '';
+  let method = byGift ? 'Gift card' : (r.method ?? '');
   let paymentId = r.paymentId ?? '';
   let depositPct = 0;
   const holdMs = settings.checkout.holdMinutes * 60_000;
   let holdUntil: string | null = null;
-  if (r.pay === 'link') {
+  if (pay === 'link') {
     status = 'awaiting';
-    paid = 0;
+    paid = giftPaid;
     method = 'Payment link';
     holdUntil = new Date(Date.parse(at) + holdMs).toISOString();
-  } else if (r.pay === 'later') {
+  } else if (pay === 'later') {
     status = 'awaiting';
-    paid = 0;
+    paid = giftPaid;
     method = r.method ?? 'Pay on arrival';
     const first = q.priced[0];
     holdUntil = new Date(Math.max(Date.parse(at) + holdMs, instant(first.req.date, first.req.time, acct.timezone) - 24 * 36e5)).toISOString();
-  } else if (r.pay === 'deposit') {
+  } else if (pay === 'deposit') {
     status = 'deposit';
     depositPct = Math.max(...q.priced.map((x) => x.tour.bookingRules.deposit || 25));
-    paid = Math.round((q.totals.total * depositPct) / 100);
-  } else if (r.pay === 'invoice') {
+    paid = Math.max(giftPaid, Math.round((q.totals.total * depositPct) / 100));
+  } else if (pay === 'invoice') {
     method = method || 'Reseller invoice';
-  } else if (r.pay === 'cash') {
+  } else if (pay === 'cash') {
     method = method || 'Cash';
+  }
+  if (gifts.length && !byGift) method = `Gift card + ${method || 'card'}`;
+
+  // Count the promo code use, then charge, then take the gift card balances. Each step undoes the ones before if it fails.
+  if (q.promo) await claimPromo(p, a, q.promo.id, 1);
+  let charged: { id: string; method: string } | null = null;
+  try {
+    if (pay === 'card' && r.charge && rest > 0) {
+      charged = await r.charge(rest, `${q.priced.map((x) => x.tour.name).join(', ')} · ${r.customer.name}`);
+      paymentId = charged.id;
+      method = gifts.length ? `Gift card + ${charged.method}` : charged.method;
+    }
+  } catch (e) {
+    if (q.promo) await claimPromo(p, a, q.promo.id, -1).catch(() => undefined);
+    throw e;
+  }
+  const number = existing?.number ?? (await nextNumber(p, a));
+  const id = String(number);
+  const start = existing?.lines.length ?? 0;
+  try {
+    await redeemGiftCards(p, a, gifts, `Used on order #${id}`, at);
+  } catch (e) {
+    if (q.promo) await claimPromo(p, a, q.promo.id, -1).catch(() => undefined);
+    if (charged) await p.payments.refund({ payment: charged.id, amount: rest, account: settings.payments.accountId || undefined }).catch(() => undefined);
+    throw e;
+  }
+  for (const d of q.discounts.filter((x) => x.kind === 'auto')) {
+    await p.db.transaction(async (tx) => {
+      const x = await tx.get<AutoDiscount>(P.auto(a, d.id));
+      if (x) tx.set(P.auto(a, d.id), { ...x, used: x.used + 1 });
+    });
   }
 
   const by = r.by.name;
@@ -414,12 +576,15 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
 
   const chan = { channel: r.channel, siteDomain: site ? primaryDomain(site) : '', rep: r.rep ?? '', partner: partner?.name ?? '' };
   const tl: TimelineEntry[] = [{ ic: 'plus', text: `Order placed · ${channelLabel(chan)}`, at, by }];
-  if (status === 'awaiting' && r.pay === 'link') tl.push({ ic: 'link', text: 'Payment link sent by text and email', at, by });
-  if (status === 'awaiting' && r.pay === 'later') tl.push({ ic: 'clock', text: `Reserved without payment · approval requested from ${r.approval?.ask ?? 'a manager'}`, at, by });
+  for (const d of q.discounts) tl.push({ ic: d.kind === 'promo' ? 'tag' : 'percent', text: `${d.name} · ${money(-d.amount, true)}`, at, by: '' });
+  for (const g of gifts) tl.push({ ic: 'gift', text: `Gift card ${maskCard(g.code)} redeemed · ${money(g.amount, true)}, ${money(g.balance - g.amount, true)} left on the card`, at, by: '' });
+  if (status === 'awaiting' && pay === 'link') tl.push({ ic: 'link', text: 'Payment link sent by text and email', at, by });
+  if (status === 'awaiting' && pay === 'later') tl.push({ ic: 'clock', text: `Reserved without payment · approval requested from ${r.approval?.ask ?? 'a manager'}`, at, by });
   if (status === 'paid' || status === 'deposit') {
-    tl.push({ ic: 'card', text: `Payment of ${money(paid, true)} succeeded · ${method}`, at, by: '' });
+    if (paid > giftPaid) tl.push({ ic: 'card', text: `Payment of ${money(paid - giftPaid, true)} succeeded · ${charged?.method ?? (method.replace(/^Gift card \+ /, '') || 'card')}`, at, by: '' });
     tl.push({ ic: 'mail', text: 'Booking confirmation emailed', at, by: '' });
   }
+  const giftcards = gifts.map((g) => ({ id: g.id, code: g.code, amount: g.amount, returned: 0 }));
 
   let order: Order;
   if (existing) {
@@ -427,8 +592,8 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
     // New lines keep their own rate where it differs from the order's.
     const added = lines.map((l, i) => ({ ...l, taxRate: q.priced[i] ? taxRateOf(q.settings, q.priced[i]!.tour.id) : l.taxRate })).map((l) => (l.taxRate === existing.taxRate ? { ...l, taxRate: undefined } : l));
     allLines.splice(existing.lines.length, lines.length, ...added);
-    const totals = totalsOf(allLines.map((l) => ({ sub: l.sub, add: l.add, fee: l.fee, adjust: l.adjust, guests: l.guests, taxRate: l.taxRate })), existing.taxRate);
-    order = { ...existing, lines: allLines, totals, paid: existing.paid + paid, timeline: [...existing.timeline, { ic: 'plus', text: `Added ${lines.map((l) => l.tourName).join(', ')} · ${money(q.totals.total, true)}`, at, by }, ...tl.slice(1)], updatedAt: at };
+    const totals = totalsOf(allLines.map((l) => ({ sub: l.sub, add: l.add, fee: l.fee, adjust: l.adjust, guests: l.guests, taxRate: l.taxRate })), existing.taxRate, existing.totals.discount);
+    order = { ...existing, lines: allLines, totals, paid: existing.paid + paid, giftcards: [...(existing.giftcards ?? []), ...giftcards], timeline: [...existing.timeline, { ic: 'plus', text: `Added ${lines.map((l) => l.tourName).join(', ')} · ${money(q.totals.total, true)}`, at, by }, ...tl.slice(1)], updatedAt: at };
   } else {
     order = {
       id,
@@ -449,9 +614,12 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
       paid,
       refunded: 0,
       depositPct,
-      promo: r.promo ?? '',
+      promo: q.promo?.code ?? '',
+      discounts: q.discounts,
+      giftcards,
       payLink: null,
-      approval: r.approval ? { ...r.approval, status: 'waiting' } : null,
+      // Nothing to approve when gift cards paid for everything.
+      approval: r.approval && !byGift ? { ...r.approval, status: 'waiting' } : null,
       paymentId,
       commission: partner ? Math.round((q.totals.total * partner.commission) / 100) : 0,
       tags: [],
@@ -464,7 +632,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
       updatedAt: at
     };
   }
-  if (r.pay === 'link') {
+  if (pay === 'link') {
     const token = randomBytes(12).toString('base64url');
     order.payLink = { token, url: `${p.config.apiUrl}/pay/${token}`, sentAt: at, holdUntil: holdUntil!, expiresAt: new Date(Date.parse(at) + settings.checkout.linkHours * 36e5).toISOString() };
     await p.db.set(P.payLink(token), { accountId: a, orderId: id });
@@ -493,7 +661,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
       if (x.taken < x.cap * 0.9 && after >= x.cap * 0.9)
         await notify(p, a, { ic: 'users', tone: 'warn', kind: 'Bookings', title: `${x.tour.name} ${time12(x.req.time)} is ${after >= x.cap ? 'sold out' : `${Math.round((after / x.cap) * 100)}% full`}`, body: `${fmtDay(x.req.date)} · ${after} of ${x.cap} seats`, href: `/calendar?date=${x.req.date}`, events: ['full'] });
     }
-    if (r.pay === 'link') await sendPayLink(p, a, order).catch(() => undefined);
+    if (pay === 'link') await sendPayLink(p, a, order).catch(() => undefined);
     else if (status !== 'awaiting') await sendTemplate(p, a, 'confirm', order).catch(() => undefined);
   }
   return { order, bookings };
@@ -623,7 +791,7 @@ export async function markPaid(p: Platform, a: string, id: string, pay: { method
     ...o,
     status: o.paid + amount >= o.totals.total ? 'paid' : 'deposit',
     paid: o.paid + amount,
-    method: pay.method,
+    method: o.giftcards?.length ? `Gift card + ${pay.method}` : pay.method,
     paymentId: pay.paymentId || o.paymentId,
     approval: o.approval ? { ...o.approval, status: 'approved' } : null,
     timeline: [...o.timeline, { ic: 'card', text: `Payment of ${money(amount, true)} succeeded · ${pay.method}`, at, by: pay.by }, { ic: 'mail', text: 'Booking confirmation emailed', at, by: '' }],
@@ -649,18 +817,30 @@ export async function chargeCard(p: Platform, a: string, amount: number, descrip
 
 const CARDISH = /card|apple pay|google pay|link|moto/i;
 
-async function giveRefund(p: Platform, a: string, o: Order, amount: number, how: 'card' | 'credit' | 'cash', by: string): Promise<{ text: string; giftcard?: GiftCard }> {
+/**
+ * Pays a refund back. Money paid by card or cash goes back that way first; whatever was paid with
+ * gift cards goes back onto those cards. Returns the text for the timeline and the order's updated gift cards.
+ */
+async function giveRefund(p: Platform, a: string, o: Order, amount: number, how: 'card' | 'credit' | 'cash', by: string): Promise<{ text: string; giftcard?: GiftCard; giftcards?: Order['giftcards'] }> {
   if (amount <= 0) return { text: '' };
   if (how === 'credit') {
     const gc = await issueGiftCard(p, a, { amount, buyer: o.customer.name, recipient: o.customer.name, email: o.customer.email, note: `Credit for order #${o.id}`, by });
     return { text: `gift card ${gc.code}`, giftcard: gc };
   }
-  if (o.paymentId && CARDISH.test(o.method)) {
-    const settings = await settingsOf(p, a);
-    await p.payments.refund({ payment: o.paymentId, amount, account: settings.payments.accountId || undefined });
-    return { text: 'to the card' };
+  const gift = (o.giftcards ?? []).reduce((s, g) => s + g.amount, 0);
+  const toMoney = Math.min(amount, Math.max(0, o.paid - gift - o.refunded));
+  const parts: string[] = [];
+  if (toMoney > 0) {
+    if (o.paymentId && CARDISH.test(o.method)) {
+      const settings = await settingsOf(p, a);
+      await p.payments.refund({ payment: o.paymentId, amount: toMoney, account: settings.payments.accountId || undefined });
+      parts.push('to the card');
+    } else parts.push(/reseller/i.test(o.method) ? 'as an invoice credit' : 'in cash');
   }
-  return { text: /reseller/i.test(o.method) ? 'as an invoice credit' : 'in cash' };
+  if (amount - toMoney <= 0) return { text: parts[0] ?? '' };
+  const back = await returnToGiftCards(p, a, o, amount - toMoney, by, nowIso());
+  const cards = `to gift card ${o.giftcards.map((g) => maskCard(g.code)).join(', ')}`;
+  return { text: parts.length ? `(${money(toMoney, true)} ${parts[0]}, ${money(back.amount, true)} ${cards})` : cards, giftcards: back.giftcards };
 }
 
 /** The cancellation policy a tour uses. */
@@ -669,7 +849,9 @@ export function policyFor(s: AccountSettings, tour?: Pick<Tour, 'policies'> | nu
   return list.find((x) => x.id === tour?.policies.cancelPolicy) ?? list.find((x) => x.id === s.policies.defaultCancel) ?? list[0] ?? { id: 'none', name: 'None', tiers: [{ hours: 0, pct: 0 }], weatherFull: true, refundFees: true, creditOption: false, summary: '' };
 }
 export function paidShare(o: Order, line: OrderLine) {
-  const share = o.totals.total ? line.total / (o.totals.total - o.totals.tax) : 0;
+  // Each line's share of what was paid; discounts and tax are shared in proportion.
+  const gross = o.lines.reduce((s, l) => s + l.total, 0);
+  const share = gross > 0 ? line.total / gross : 0;
   return Math.round(Math.max(0, o.paid - o.refunded) * Math.min(1, share));
 }
 /** Hours from now until a booking departs. */
@@ -690,6 +872,7 @@ export async function refundOrder(p: Platform, a: string, id: string, r: { amoun
   const remaining = bookings.filter((b) => b.status !== 'cancelled' && !(r.release && r.bookingIds.includes(b.id)));
   const next: Order = {
     ...o,
+    ...(res.giftcards ? { giftcards: res.giftcards } : {}),
     refunded,
     status: refunded >= o.paid ? (remaining.length ? 'refunded' : 'refunded') : 'partial',
     reason: r.reason,
@@ -759,6 +942,7 @@ export async function cancelBookings(p: Platform, a: string, orderId: string, id
   const refunded = o.refunded + (r.refund === 'credit' ? 0 : amount);
   const next: Order = {
     ...o,
+    ...(res.giftcards ? { giftcards: res.giftcards } : {}),
     refunded,
     status: left.length ? (refunded > 0 ? 'partial' : o.status) : r.weather && refunded > 0 ? 'refunded' : 'cancelled',
     reason: r.reason,
@@ -799,7 +983,8 @@ export async function reschedule(p: Platform, a: string, bookingId: string, r: {
   const at = nowIso();
   const line: OrderLine = { ...old, date: r.date, time: r.time, tickets: pl.tickets, addons: pl.addons, fees: [...pl.fees, ...(fee ? [{ name: 'Change fee', amount: fee }] : [])], rules: pl.rules, sub: pl.sub, add: pl.add, fee: pl.fee + fee, adjust: pl.adjust, total: pl.total + fee };
   const lines = o.lines.map((l, i) => (i === lineIdx ? line : l));
-  const totals = totalsOf(lines.map((l) => ({ sub: l.sub, add: l.add, fee: l.fee, adjust: l.adjust, guests: l.guests, taxRate: l.taxRate })), o.taxRate);
+  // The order keeps the discount it was sold with.
+  const totals = totalsOf(lines.map((l) => ({ sub: l.sub, add: l.add, fee: l.fee, adjust: l.adjust, guests: l.guests, taxRate: l.taxRate })), o.taxRate, o.totals.discount);
   const diff = totals.total - o.totals.total;
   let next: Order = { ...o, lines, totals, timeline: [...o.timeline, { ic: 'calendar', text: `#${b.id} moved from ${fmtDay(b.date)} ${time12(b.time)} to ${fmtDay(r.date)} ${time12(r.time)}${diff ? ` · price ${diff > 0 ? 'up' : 'down'} ${money(Math.abs(diff), true)}` : ''}`, at, by: r.by }], updatedAt: at };
   const moved: Booking = { ...b, date: r.date, time: r.time, session: sessionKey(b.tourId, r.date, r.time), changes: b.changes + 1, updatedAt: at };

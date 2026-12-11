@@ -347,6 +347,155 @@ export function totalsOf(lines: (Pick<PricedLine, 'sub' | 'add' | 'fee' | 'adjus
   return { sub, add, fees, adjust, discount, tax, total: base + tax, guests: lines.reduce((s, l) => s + l.guests, 0) };
 }
 
+/* ---------- discounts ---------- */
+
+export interface PromoLike {
+  id: string;
+  code: string;
+  /** Percent off, a fixed amount off the order, or a fixed amount off each guest. */
+  kind: 'pct' | 'order' | 'guest';
+  value: number;
+  limit: number | null;
+  perCustomer: number | null;
+  uses: number;
+  from: DayKey | '';
+  to: DayKey | '';
+  applies: 'all' | 'own' | 'tours';
+  tourIds: string[];
+  minSpend: number;
+  channels: { web: boolean; pos: boolean };
+  paused: boolean;
+}
+export interface AutoDiscountLike {
+  id: string;
+  name: string;
+  kind: 'pct' | 'amount';
+  value: number;
+  cond: 'lead' | 'group' | 'fill' | 'multi' | 'dow' | 'first';
+  n: number;
+  applies: 'all' | 'own' | 'tours';
+  tourIds: string[];
+  combine: boolean;
+  on: boolean;
+}
+/** What the discount rules need to know about each line of an order. */
+export interface DiscountLine {
+  tourId: string;
+  source: 'own' | 'resale';
+  date: DayKey;
+  guests: number;
+  /** Tickets, add-ons and pricing rules. Fees (harbor fees and the like) are never discounted. */
+  sub: number;
+  add: number;
+  adjust: number;
+  /** How full the departure is (0–1), when known. */
+  fill: number | null;
+}
+export interface AppliedDiscount {
+  kind: 'promo' | 'auto';
+  id: string;
+  name: string;
+  code: string;
+  amount: number;
+}
+/** Where an order comes from, as promo codes see it: websites and embeds, or the point of sale. */
+export const promoChannel = (channel: string): 'web' | 'pos' => (channel === 'website' || channel === 'embed' ? 'web' : 'pos');
+export const promoCode = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '');
+
+/** Why a promo code can't be used today on this channel, or '' when it can. */
+export function promoProblem(x: PromoLike, o: { today: DayKey; channel: 'web' | 'pos'; customerUses?: number }): string {
+  if (x.paused) return `${x.code} is paused`;
+  if (x.from && x.from > o.today) return `${x.code} starts on ${fmtDate(x.from)}`;
+  if (x.to && x.to < o.today) return `${x.code} has expired`;
+  if (x.limit != null && x.uses >= x.limit) return `${x.code} has been used up`;
+  if (!x.channels[o.channel]) return `${x.code} can’t be used ${o.channel === 'web' ? 'online' : 'at the point of sale'}`;
+  if (x.perCustomer != null && (o.customerUses ?? 0) >= x.perCustomer) return `${x.code} was already used by this customer`;
+  return '';
+}
+
+const appliesTo = (x: Pick<PromoLike, 'applies' | 'tourIds'>, l: Pick<DiscountLine, 'tourId' | 'source'>) => x.applies === 'all' || (x.applies === 'own' ? l.source === 'own' : x.tourIds.includes(l.tourId));
+const baseOf = (l: DiscountLine) => Math.max(0, l.sub + l.add + l.adjust);
+const pctOf = (cents: number, pct: number) => Math.round((cents * Math.min(100, Math.max(0, pct))) / 100);
+
+/** What a promo code takes off these lines, or why it doesn't apply. */
+export function promoAmount(x: PromoLike, lines: DiscountLine[]): { amount: number; problem: string } {
+  const hit = lines.filter((l) => appliesTo(x, l));
+  if (!hit.length) return { amount: 0, problem: `${x.code} doesn’t apply to ${lines.length > 1 ? 'these tours' : 'this tour'}` };
+  const base = hit.reduce((s, l) => s + baseOf(l), 0);
+  if (x.minSpend && base < x.minSpend) return { amount: 0, problem: `${x.code} needs an order of ${money(x.minSpend)} or more` };
+  const off = x.kind === 'pct' ? pctOf(base, x.value) : x.kind === 'order' ? x.value : x.value * hit.reduce((s, l) => s + l.guests, 0);
+  return { amount: Math.min(base, Math.round(off)), problem: '' };
+}
+
+/**
+ * What an automatic discount takes off. Booked-ahead, group-size and not-filling discounts look at
+ * each booking; more-than-one-tour and first-booking discounts look at the whole order. A fixed
+ * amount comes off each matching booking, or once for the order.
+ */
+export function autoAmount(x: AutoDiscountLike, lines: DiscountLine[], o: { today: DayKey; firstOrder: boolean | null }): number {
+  if (!x.on) return 0;
+  const mine = lines.filter((l) => appliesTo(x, l));
+  if (!mine.length) return 0;
+  const perLine = (match: (l: DiscountLine) => boolean) => mine.filter(match).reduce((s, l) => s + Math.min(baseOf(l), x.kind === 'pct' ? pctOf(baseOf(l), x.value) : x.value), 0);
+  const whole = () => {
+    const base = mine.reduce((s, l) => s + baseOf(l), 0);
+    return Math.min(base, x.kind === 'pct' ? pctOf(base, x.value) : x.value);
+  };
+  switch (x.cond) {
+    case 'lead':
+      return perLine((l) => daysBetween(o.today, l.date) >= x.n);
+    case 'group':
+      return perLine((l) => l.guests >= x.n);
+    case 'fill':
+      return perLine((l) => l.fill != null && daysBetween(o.today, l.date) <= 1 && l.fill < x.n / 100);
+    case 'multi':
+      return lines.length >= Math.max(2, x.n) ? whole() : 0;
+    case 'first':
+      return o.firstOrder ? whole() : 0;
+    default:
+      // "Selected days" has no days to pick yet, so it never matches.
+      return 0;
+  }
+}
+
+/**
+ * The discounts on an order. The biggest automatic discount applies; a promo code is added to it
+ * when that discount combines with codes, otherwise whichever saves more wins. Never more than the
+ * tickets, add-ons and rules cost.
+ */
+export function discountsFor(lines: DiscountLine[], o: { today: DayKey; promo?: PromoLike | null; autos: AutoDiscountLike[]; firstOrder: boolean | null }): { discounts: AppliedDiscount[]; amount: number; promoProblem: string; promoNote: string } {
+  const cap = lines.reduce((s, l) => s + baseOf(l), 0);
+  const autos = o.autos
+    .map((x) => ({ x, amount: autoAmount(x, lines, o) }))
+    .filter((d) => d.amount > 0)
+    .sort((p, q) => q.amount - p.amount);
+  const asAuto = (d: { x: AutoDiscountLike; amount: number }): AppliedDiscount => ({ kind: 'auto', id: d.x.id, name: d.x.name, code: '', amount: d.amount });
+  const promo = o.promo ? promoAmount(o.promo, lines) : null;
+  const options: AppliedDiscount[][] = [[], ...(autos[0] ? [[asAuto(autos[0])]] : [])];
+  if (o.promo && promo && !promo.problem) {
+    const code: AppliedDiscount = { kind: 'promo', id: o.promo.id, name: `Promo code ${o.promo.code}`, code: o.promo.code, amount: promo.amount };
+    const withCode = autos.find((d) => d.x.combine);
+    options.push([code], ...(withCode ? [[asAuto(withCode), code]] : []));
+  }
+  const sum = (ds: AppliedDiscount[]) => Math.min(cap, ds.reduce((s, d) => s + d.amount, 0));
+  // Ties go to the option with the code, so a code the guest typed isn't dropped for nothing.
+  const best = options.reduce((b, ds) => (sum(ds) > sum(b) || (sum(ds) === sum(b) && ds.some((d) => d.kind === 'promo')) ? ds : b), options[0]!);
+  // Trim the last discount if together they'd cost more than the order.
+  let left = cap;
+  const discounts = best.map((d) => {
+    const amount = Math.min(d.amount, left);
+    left -= amount;
+    return { ...d, amount };
+  });
+  const usedCode = discounts.some((d) => d.kind === 'promo');
+  return {
+    discounts,
+    amount: sum(discounts),
+    promoProblem: promo?.problem ?? '',
+    promoNote: o.promo && promo && !promo.problem && !usedCode ? `${autos[0]?.x.name ?? 'An automatic discount'} saves more, so ${o.promo.code} isn’t used` : ''
+  };
+}
+
 /* ---------- refunds ---------- */
 
 export interface PolicyTier {

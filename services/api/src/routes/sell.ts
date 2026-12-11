@@ -40,6 +40,8 @@ import {
   guestsIn,
   loadOrder,
   markPaid,
+  maskCard,
+  planGiftCards,
   placeOrder,
   primaryDomain,
   quote,
@@ -79,9 +81,16 @@ const OrderIn = z.object({
   paymentMethod: z.string().optional(),
   cash: z.object({ kind: z.enum(['Cash', 'Check', 'Traveler’s check']).default('Cash'), received: z.number().int().min(0).optional() }).optional(),
   approval: z.object({ ask: z.string().max(120), reason: z.string().max(500) }).optional(),
+  promo: z.string().trim().max(40).default(''),
+  giftCards: z.array(z.string().trim().min(1).max(40)).max(5).default([]),
   intoOrder: z.string().optional()
 });
-const QuoteIn = z.object({ lines: z.array(LineIn.partial({ answers: true, guests: true, pickup: true, note: true })).min(1).max(20) });
+const QuoteIn = z.object({
+  lines: z.array(LineIn.partial({ answers: true, guests: true, pickup: true, note: true })).min(1).max(20),
+  promo: z.string().trim().max(40).default(''),
+  customerId: z.string().max(40).optional(),
+  giftCards: z.array(z.string().trim().min(1).max(40)).max(5).default([])
+});
 
 const CSV = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(',')).join('\n') + '\n';
 const dollars = (c: number) => (c / 100).toFixed(2);
@@ -249,10 +258,24 @@ export function sellRoutes(p: Platform) {
       taxes: settings.taxes.rates.filter((x) => x.on && !x.tourIds.length).map((x) => ({ name: x.name, rate: x.rate }))
     });
   });
+  /**
+   * Prices a point-of-sale cart with its discounts. A promo code or gift card that can't be used
+   * doesn't fail the quote: `promoError` and `giftError` say why, so the cart still shows a price.
+   */
   r.post('/quote', need('pos'), async (c) => {
+    const a = c.get('account').id;
     const b = await body(c, QuoteIn);
-    const q = await quote(p, c.get('account').id, b.lines.map((l) => ({ ...l, addons: l.addons ?? {} })), { force: c.req.query('check') !== '1' });
-    return c.json({ lines: q.priced.map((x) => x.line), totals: q.totals, taxes: q.taxes, holdMinutes: q.settings.checkout.holdMinutes });
+    const customer = b.customerId ? await p.db.get<Customer>(P.customer(a, b.customerId)) : null;
+    const q = await quote(p, a, b.lines.map((l) => ({ ...l, addons: l.addons ?? {} })), { force: c.req.query('check') !== '1', sale: { channel: 'phone', promo: b.promo, customer } });
+    let giftcards: { code: string; masked: string; amount: number; balance: number }[] = [];
+    let giftError = '';
+    try {
+      giftcards = (await planGiftCards(p, a, b.giftCards, q.totals.total, q.today, q.settings)).map((g) => ({ code: g.code, masked: maskCard(g.code), amount: g.amount, balance: g.balance }));
+    } catch (e) {
+      giftError = (e as Error).message;
+    }
+    const due = q.totals.total - giftcards.reduce((s, g) => s + g.amount, 0);
+    return c.json({ lines: q.priced.map((x) => x.line), totals: q.totals, taxes: q.taxes, holdMinutes: q.settings.checkout.holdMinutes, discounts: q.discounts, promo: q.promo?.code ?? '', promoError: q.promoError, promoNote: q.promoNote, giftcards, giftError, due });
   });
   r.post('/orders', need('pos', 'full'), async (c) => {
     const a = c.get('account').id;
@@ -264,23 +287,20 @@ export function sellRoutes(p: Platform) {
     if (!customer) throw badRequest('Choose a customer');
     if (b.pay === 'later' && !settings.checkout.payLater) throw badRequest('Reserving without payment is turned off in Settings');
     const lines = b.lines;
-    let paymentId = '';
-    let method = '';
-    if (b.pay === 'card') {
-      const q = await quote(p, a, lines);
-      const charge = await chargeCard(p, a, q.totals.total, `${q.priced.map((x) => x.tour.name).join(', ')} · ${customer.name}`, b.card, b.paymentMethod);
-      paymentId = charge.id;
-      method = `Card (MOTO) · ${charge.brand} ${charge.last4}`;
-    }
-    if (b.pay === 'cash') method = b.cash?.kind ?? 'Cash';
     const { order, bookings } = await placeOrder(p, a, {
       customer,
       channel: 'phone',
       rep: who(c).name,
       lines,
       pay: b.pay,
-      method: method || undefined,
-      paymentId,
+      method: b.pay === 'cash' ? (b.cash?.kind ?? 'Cash') : undefined,
+      // The card is charged inside placeOrder, after the promo code and gift cards check out.
+      charge: async (amount, description) => {
+        const ch = await chargeCard(p, a, amount, description, b.card, b.paymentMethod);
+        return { id: ch.id, method: `Card (MOTO) · ${ch.brand} ${ch.last4}` };
+      },
+      promo: b.promo,
+      giftCards: b.giftCards,
       approval: b.approval,
       by: who(c),
       intoOrder: b.intoOrder
@@ -352,7 +372,9 @@ export function sellRoutes(p: Platform) {
     const b = await body(c, z.object({ to: z.string().email(), cc: z.string().email().or(z.literal('')).default(''), note: z.string().max(2000).default('') }));
     const { o } = await loadOrder(p, a, c.req.param('id'));
     const acct = await accountOf(p, a);
-    const text = `${b.note ? `${b.note}\n\n` : ''}Receipt for order #${o.id} from ${acct.name}\n\n${o.lines.map((l) => `${l.tourName} · ${fmtDay(l.date)} ${time12(l.time)} · ${l.guests} guests · $${dollars(l.total)}`).join('\n')}\n\nTax: $${dollars(o.totals.tax)}\nTotal: $${dollars(o.totals.total)}\nPaid: $${dollars(o.paid - o.refunded)}`;
+    const extra = [...(o.discounts ?? []).map((d) => `${d.name}: −$${dollars(d.amount)}`), ...(o.totals.discount && !o.discounts?.length ? [`Discount: −$${dollars(o.totals.discount)}`] : [])];
+    const gifts = (o.giftcards ?? []).map((g) => `Gift card ${maskCard(g.code)}: $${dollars(g.amount)}`);
+    const text = `${b.note ? `${b.note}\n\n` : ''}Receipt for order #${o.id} from ${acct.name}\n\n${o.lines.map((l) => `${l.tourName} · ${fmtDay(l.date)} ${time12(l.time)} · ${l.guests} guests · $${dollars(l.total)}`).join('\n')}\n\n${extra.map((x) => `${x}\n`).join('')}Tax: $${dollars(o.totals.tax)}\nTotal: $${dollars(o.totals.total)}\n${gifts.map((x) => `${x}\n`).join('')}Paid: $${dollars(o.paid - o.refunded)}`;
     for (const to of [b.to, b.cc].filter(Boolean)) await p.mailer.send({ to, subject: `Receipt for order #${o.id}`, text, category: 'receipt' });
     return c.json({ ok: true });
   });

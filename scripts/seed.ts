@@ -696,6 +696,8 @@ const cards: Omit<GiftCard, 'id' | 'createdAt' | 'updatedAt'>[] = [
 for (const g of cards) {
   const id = newId(10);
   await p.db.set(P.giftcard(a, id), { id, ...g, createdAt: g.history[0]!.at, updatedAt: g.history.at(-1)!.at });
+  // Order 4598 was paid partly with this card.
+  if (g.code === '7KQ2-M4XD') await p.db.update(P.order(a, orderOf['4598']!), { giftcards: [{ id, code: g.code, amount: 5000, returned: 0 }] });
 }
 
 /* ---------- notifications and the audit log ---------- */
