@@ -115,6 +115,7 @@ Tours, products, appointments and rentals are all one `catalog_item` with a `typ
 - **Availability** is set up as *schedules* (date range, days of the week, start times, seats, resource) that generate sessions for months or years at once, with no end date rolling forward. Single sessions can then be edited, closed or added. Bulk edit changes many sessions at once and never bumps booked guests.
 - **Checkout questions** are per booking, per guest, or per guest of one ticket type, with types including weight and height (units and limits), choices, yes/no, date, file upload and agreements. Answers attach to each guest and show on manifests.
 - **Add-ons** live in a shared library and are switched on per tour. Policies (disclaimer, cancellation, privacy) default from the account and can be overridden per tour with their own title and content.
+- **Website analytics** (#17): a business can add its Google Analytics 4 and Meta pixel IDs to each website, and the checkout reports purchases to them. **No cookie banner for now** (decided 2026-12-11): the guests are mostly in the US. Revisit if EU or UK visitors matter.
 - **Design**: one light style, no dark mode or theme switching. Near-black sidebar with large icons and text that collapses to icons (opens as an overlay on hover, preference saved); everything else white and light grey, dark grey primary buttons, and blue only for selection, focus and charts.
 
 ## Sections added beyond the original list
@@ -130,5 +131,4 @@ The mockup marks the spots: one assistant panel that reads live data (sparkle bu
 - Pricing: the plans and fees in the mockup are placeholders (Starter $49 / 2%, Growth $149 / 1.5%, Pro $399 / 1%). Staff can change them, add plans and set the fee rules in HQ → Plans & fees (#14) once the real numbers are decided.
 - SMS provider and number registration (A2P 10DLC in the US). Email is SendGrid.
 - Which languages and currencies are needed at launch.
-- Cookie consent on customer websites: the GA4 and Meta pixel tags a business can add (#17) set cookies, and there's no consent banner yet. Fine for most US guests; EU and UK visitors need one (#48). What should the default be?
 - Whether resellers can set their own retail price or must sell at the supplier's price.

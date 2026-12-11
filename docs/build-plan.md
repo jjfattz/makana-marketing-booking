@@ -91,8 +91,8 @@ editor (checked earlier).
 
 ### Websites
 12. ~~Websites list: the mockup's preview cards~~ Done (#16).
-13. ~~Google Analytics 4 and Meta pixel~~ Done (#17). Follow-ups: cookie consent (Google Consent Mode, Meta's
-    consent call) and showing when saved IDs aren't on the live site yet. #48
+13. ~~Google Analytics 4 and Meta pixel~~ Done (#17). Follow-up: show when saved IDs aren't on the live
+    site yet (#48). No cookie banner for now (the owner's decision, 2026-12-11; see "Website analytics" below).
 14. Website page Overview tab: stats, health, top pages. #18. The tab exists since #17 with the Analytics card in its
     right column and a "Planned" callout in the left; the site page still opens on Pages & URLs, so switch the default
     tab (`SitePage` in `Websites.tsx`) to Overview when this lands.
@@ -365,8 +365,9 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
     code (each sends a page view) at the end of `<head>` on every page `buildSite` makes, the 404 page included. So
     they reach the live site at the next publish, not on save (the save toast says so; a "not live yet" state is
     #48). The editor, its previews and share links render through `ThemeRenderer` and never get them, so editing a site
-    never counts as traffic. Unlike Makana's own visit beacon, these tags set the providers' cookies; there's no
-    consent banner yet (#48).
+    never counts as traffic. Unlike Makana's own visit beacon, these tags set the providers' cookies. **No cookie
+    banner for now**: the owner's decision on 2026-12-11, since the sites' guests are mostly in the US. Don't add one
+    without asking. If EU or UK visitors become a concern, it's Google Consent Mode and Meta's `fbq('consent', …)`.
   - **Purchase event**: `trackPurchase` in `services/api/src/embed/v1.js` runs once when the checkout places an order
     and calls `gtag('event','purchase', …)` and `fbq('track','Purchase', …)` if the page has them. That covers
     Makana-hosted sites (tags from the IDs above) and any other site with its own GA4 or pixel where the components are
@@ -378,5 +379,6 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   - **Not done**: a server-side Meta Conversions API or GA4 Measurement Protocol send (which would survive ad
     blockers), other ecommerce events (`begin_checkout`, `add_payment_info`), and Google Tag Manager containers.
   - The seed gives Kai Ocean Adventures `G-SAMPLE0001` (the mockup shows a GA4 ID and no pixel), a made-up ID so
-    pages viewed locally don't report to anyone's real property.
+    pages viewed locally don't report to anyone's real property. The owner approved it over the mockup's ID
+    (2026-12-11).
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.
