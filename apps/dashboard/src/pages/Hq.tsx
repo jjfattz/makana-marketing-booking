@@ -1,77 +1,141 @@
 import { useEffect, useState } from 'react';
 import { Crumbs, useMe } from '../App.tsx';
 import { api, get } from '../api.ts';
-import { Check, Dl, Sel, Steps, Table, ToggleRow, Two, copyText, firstName, rel, useQuery } from '../kit.tsx';
-import { Avatar, Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHead, Pill, Tabs, ago, slugify, useAction, useLoad, useRoute, useToast } from '../ui.tsx';
+import { Check, Dl, Kpi, Sel, Steps, Table, ToggleRow, Two, copyText, firstName, rel, usd, useQuery } from '../kit.tsx';
+import { Btn, Callout, Drawer, Empty, ErrorBox, Field, Icon, Link, Loading, Modal, PageHead, Pill, PopMenu, Tabs, ago, money, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 
+/** One row of `GET /hq/accounts` (`accountStats` in services/api/src/routes/hq.ts). */
 interface Acct {
   id: string;
   name: string;
   handle: string;
   kind: string;
-  status: string;
   plan: string;
-  contactEmail: string;
+  planName: string;
+  status: AcctStatus;
+  stripe: 'Enabled' | 'Restricted' | 'Pending' | 'Not connected';
+  stripeDue: string[];
+  stripeReason: string;
+  sites: number;
+  liveSites: number;
+  domains: string[];
+  owner: string;
+  ownerEmail: string;
+  ownerSignInAt: string | null;
   createdAt: string;
+  suspended: boolean;
+  gmv: number;
+  fees: number;
+  orders30: number;
+  monthly: number;
+  mrr: number;
+  billing: string;
+  trialEnd: string | null;
+  pendingPlan: string;
+  coupon: string;
+}
+type AcctStatus = 'Active' | 'Onboarding' | 'Attention' | 'Suspended';
+
+const STATUSES: AcctStatus[] = ['Active', 'Onboarding', 'Attention', 'Suspended'];
+const statusTone = (s: string) => (s === 'Active' ? 'ok' : s === 'Attention' ? 'danger' : s === 'Suspended' ? 'mute' : 'info');
+const stripeTone = (s: string) => (s === 'Enabled' ? 'ok' : s === 'Restricted' ? 'danger' : 'warn');
+const monthYear = (iso: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '—');
+const longDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const kindLabel = (k: string) => KIND[k] ?? k;
+
+/** The Makana plan subscription in a few words, for the account drawer. */
+function subscriptionWords(a: Acct, plans: PlanInfo[]) {
+  const name = (id: string) => plans.find((p) => p.id === id)?.name ?? id;
+  const base =
+    a.billing === 'trialing' ? `Free trial${a.trialEnd ? ` until ${longDate(a.trialEnd)}` : ''}`
+    : a.billing === 'active' ? `${money(a.mrr)} a month`
+    : a.billing === 'past_due' || a.billing === 'unpaid' ? 'Payment failing'
+    : a.billing === 'paused' ? 'Paused · no card after the trial'
+    : a.billing === 'none' ? 'Not started'
+    : 'Ended';
+  return [base, a.pendingPlan && `changes to ${name(a.pendingPlan)} at renewal`, a.coupon && `coupon ${a.coupon}`].filter(Boolean).join(' · ');
 }
 
-/** Makana staff: every account, and creating new ones. */
-export function Hq() {
+/** Makana staff: every business on Makana, and what staff can do for one. */
+export function HqAccounts() {
   const { me } = useMe();
-  const { go } = useRoute();
   const [qp, setQp] = useQuery();
   const list = useLoad((s) => get<Acct[]>('/hq/accounts', s), []);
+  const plans = usePlans();
   const [prov, setProv] = useState<Provisioning | null>(null);
   const [q, setQ] = useState('');
   if (!me.user.staff) return <p className="muted">Only Makana staff can open HQ.</p>;
-  const rows = (list.data ?? []).filter((a) => !q || `${a.name} ${a.handle} ${a.contactEmail}`.toLowerCase().includes(q.toLowerCase()));
+  const all = list.data ?? [];
+  const status = STATUSES.find((s) => s === qp.get('status')) ?? null;
+  const plan = qp.get('plan');
+  const planName = (id: string) => plans.data?.find((p) => p.id === id)?.name ?? all.find((a) => a.plan === id)?.planName ?? id;
+  const needle = q.trim().toLowerCase();
+  const rows = all.filter((a) => (!status || a.status === status) && (!plan || a.plan === plan) && (!needle || [a.name, a.owner, a.ownerEmail, a.handle, ...a.domains].some((x) => x.toLowerCase().includes(needle))));
+  const openId = qp.get('open');
+  const cur = openId ? all.find((a) => a.id === openId) : undefined;
+  const planIds = [...new Set([...(plans.data ?? []).map((p) => p.id), ...all.map((a) => a.plan)])];
   return (
     <>
       <Crumbs items={[[null, 'Accounts']]} />
-      <PageHead title="Accounts" sub="Every business on Makana. Opening one gives you support access, which is shown to you with a banner.">
-        <Btn kind="primary" icon="plus" onClick={() => setQp({ new: '1' })}>New account</Btn>
+      <PageHead title="Accounts" sub="Every business on Makana. Open one in support mode to see exactly what they see; each session is logged.">
+        <Btn icon="plus" kind="primary" onClick={() => setQp({ new: '1' })}>
+          Create account
+        </Btn>
       </PageHead>
-      {list.error && <ErrorBox error={list.error} retry={list.reload} />}
-      {!list.data && !list.error && <Loading />}
-      {list.data && (
-        <Card flush>
-          <div style={{ padding: '0 16px 10px' }}>
-            <input className="in" placeholder="Search accounts" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 320 }} aria-label="Search accounts" />
+      <section className="card">
+        <div className="toolbar">
+          <div className="search">
+            <Icon n="search" cls="sm" />
+            <input className="in" placeholder="Business, owner or domain" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search accounts" />
           </div>
-          <div className="tw">
-            <table className="tbl stk">
-              <thead>
-                <tr>
-                  <th>Account</th>
-                  <th>Type</th>
-                  <th>Status</th>
-                  <th>Plan</th>
-                  <th className="r">Created</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((a) => (
-                  <tr key={a.id} className="link" onClick={() => go(`/a/${a.id}`)}>
-                    <td className="lead">
-                      <div className="who-cell">
-                        <Avatar name={a.name} />
-                        <span>
-                          <b>{a.name}</b>
-                          <span>{a.contactEmail}</span>
-                        </span>
-                      </div>
-                    </td>
-                    <td data-l="Type">{a.kind === 'reseller' ? 'Reseller' : 'Operator'}</td>
-                    <td data-l="Status">{a.status === 'active' ? <Pill tone="ok">Active</Pill> : <Pill tone="warn">{a.status}</Pill>}</td>
-                    <td data-l="Plan" style={{ textTransform: 'capitalize' }}>{a.plan}</td>
-                    <td data-l="Created" className="r muted">{ago(a.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <PopMenu
+            items={[{ label: 'Any status', on: !status, onClick: () => setQp({ status: null }) }, 'sep', ...STATUSES.map((s) => ({ label: s, on: status === s, onClick: () => setQp({ status: s }) }))]}
+            trigger={({ toggle, ref, open }) => (
+              <button ref={ref} type="button" className="chip" aria-expanded={open || undefined} onClick={toggle}>
+                <Icon n="filter" cls="sm" />
+                {status ?? 'Any status'}
+              </button>
+            )}
+          />
+          <PopMenu
+            items={[{ label: 'Any plan', on: !plan, onClick: () => setQp({ plan: null }) }, 'sep', ...planIds.map((id) => ({ label: planName(id), on: plan === id, onClick: () => setQp({ plan: id }) }))]}
+            trigger={({ toggle, ref, open }) => (
+              <button ref={ref} type="button" className="chip" aria-expanded={open || undefined} onClick={toggle}>
+                {plan ? planName(plan) : 'Any plan'}
+              </button>
+            )}
+          />
+        </div>
+        {list.error && (
+          <div className="card-b">
+            <ErrorBox error={list.error} retry={list.reload} />
           </div>
-        </Card>
-      )}
+        )}
+        {!list.data && !list.error ? (
+          <Loading />
+        ) : (
+          <Table<Acct>
+            id="hq-accounts"
+            rows={rows}
+            onRow={(a) => setQp({ open: a.id })}
+            empty={
+              <Empty icon="building" title={all.length ? 'No accounts match' : 'No accounts yet'}>
+                {all.length ? 'Try another name, owner or domain, or clear the filters.' : 'Approved access requests and accounts you create show up here.'}
+              </Empty>
+            }
+            cols={[
+              { l: 'Account', f: (a) => <Two a={a.name} b={`${a.owner || 'No owner'} · since ${monthYear(a.createdAt)}`} />, s: (a) => a.name },
+              { l: 'Type', f: (a) => kindLabel(a.kind), s: (a) => kindLabel(a.kind) },
+              { l: 'Plan', f: (a) => a.planName, s: (a) => a.monthly },
+              { l: 'Stripe', f: (a) => <Pill tone={stripeTone(a.stripe)}>{a.stripe}</Pill>, s: (a) => a.stripe },
+              { l: 'Status', f: (a) => <Pill tone={statusTone(a.status)}>{a.status}</Pill>, s: (a) => STATUSES.indexOf(a.status) },
+              { l: 'Sites', r: true, k: 'sites' },
+              { l: 'Bookings, 30 d', r: true, f: (a) => <b>{usd(a.gmv)}</b>, s: (a) => a.gmv }
+            ]}
+          />
+        )}
+      </section>
+      {cur && !prov && <AccountDrawer key={cur.id} a={cur} plans={plans.data ?? []} onClose={() => setQp({ open: null })} onChange={list.reload} />}
       {qp.get('new') === '1' && !prov && (
         <NewAccountDrawer
           onClose={() => setQp({ new: null })}
@@ -82,6 +146,366 @@ export function Hq() {
         />
       )}
       {prov && <ProvisionModal p={prov} onClose={() => setProv(null)} />}
+    </>
+  );
+}
+
+function AccountDrawer({ a, plans, onClose, onChange }: { a: Acct; plans: PlanInfo[]; onClose: () => void; onChange: () => void }) {
+  const { go } = useRoute();
+  const run = useAction();
+  const confirm = useConfirm();
+  const [modal, setModal] = useState<null | 'stripe' | 'plan' | 'suspend'>(null);
+  const [busy, setBusy] = useState('');
+  const owner = a.owner || a.ownerEmail;
+  const act = async (key: string, fn: () => Promise<unknown>, ok: string) => {
+    setBusy(key);
+    const done = await run(fn, ok);
+    setBusy('');
+    return done !== undefined;
+  };
+  if (modal === 'stripe') return <StripeLinkModal a={a} onClose={() => setModal(null)} />;
+  if (modal === 'plan') return <PlanModal a={a} onClose={() => setModal(null)} onDone={() => (onChange(), setModal(null))} />;
+  if (modal === 'suspend') return <SuspendModal a={a} onClose={() => setModal(null)} onDone={() => (onChange(), setModal(null))} />;
+  const stripeLine = [a.stripe, a.stripe !== 'Enabled' && a.stripeDue.length ? `needs ${a.stripeDue.join(', ')}` : ''].filter(Boolean).join(' · ');
+  return (
+    <Drawer title={a.name} onClose={onClose}>
+      <div className="row tight">
+        <Pill tone={statusTone(a.status)}>{a.status}</Pill>
+        <Pill tone="hq">{a.planName}</Pill>
+        <span className="pill t-mute plain">{kindLabel(a.kind)}</span>
+      </div>
+      <div className="kpis">
+        <Kpi l="Bookings, 30 d" v={usd(a.gmv)} />
+        <Kpi l="Platform fees" v={usd(a.fees)} />
+        <Kpi l="Websites" v={a.sites} />
+      </div>
+      <Dl
+        items={[
+          ['Owner', a.ownerEmail ? `${a.owner && a.owner !== a.ownerEmail ? `${a.owner} · ` : ''}${a.ownerEmail}` : 'No owner'],
+          ['Stripe', stripeLine],
+          ['Last sign-in', a.ownerSignInAt ? ago(a.ownerSignInAt) : 'Never signed in'],
+          ['Customer since', longDate(a.createdAt)],
+          ['Subscription', subscriptionWords(a, plans)]
+        ]}
+      />
+      {a.suspended ? (
+        <Callout tone="danger" icon="ban">
+          <b>Suspended.</b> Websites stay up but don’t take bookings, and the team can’t open the dashboard until you reactivate it.
+        </Callout>
+      ) : (
+        a.stripe === 'Restricted' && (
+          <Callout tone="danger" icon="alert">
+            Payouts are paused until the owner {a.stripeDue.length ? `gives Stripe ${a.stripeDue.join(', ')}` : 'updates their details in Stripe'}. Send them a fresh onboarding link.
+          </Callout>
+        )
+      )}
+      <div className="stack sm">
+        <Btn
+          kind="primary"
+          icon="eye"
+          cls="block"
+          busy={busy === 'support'}
+          onClick={async () => {
+            if (await act('support', () => api('POST', `/hq/accounts/${a.id}/support`), 'Support session started · logged')) go(`/a/${a.id}`);
+          }}
+        >
+          Open in support mode
+        </Btn>
+        <Btn icon="card" cls="block" disabled={!a.ownerEmail} onClick={() => setModal('stripe')}>
+          Send Stripe onboarding link
+        </Btn>
+        <Btn
+          icon="mail"
+          cls="block"
+          busy={busy === 'invite'}
+          disabled={!a.ownerEmail}
+          onClick={async () => {
+            const ok = await confirm({
+              title: 'Resend the sign-in invite?',
+              body: `${owner} gets an email, sent through SendGrid, with the address to sign in to ${a.name}. They sign in with a code we email them; there’s no password.`,
+              ok: 'Resend invite'
+            });
+            if (ok) await act('invite', () => api('POST', `/hq/accounts/${a.id}/invite`), 'Invite resent');
+          }}
+        >
+          Resend owner sign-in invite
+        </Btn>
+        <Btn icon="wallet" cls="block" onClick={() => setModal('plan')}>
+          Change plan
+        </Btn>
+        {a.suspended ? (
+          <Btn
+            cls="block"
+            icon="refresh"
+            busy={busy === 'reactivate'}
+            onClick={async () => {
+              const ok = await confirm({ title: `Reactivate ${a.name}?`, body: 'The team can open the dashboard again and websites take bookings again.', ok: 'Reactivate' });
+              if (ok && (await act('reactivate', () => api('PATCH', `/hq/accounts/${a.id}`, { status: 'active' }), `${a.name} reactivated`))) onChange();
+            }}
+          >
+            Reactivate account
+          </Btn>
+        ) : (
+          <Btn kind="danger" cls="block" onClick={() => setModal('suspend')}>
+            Suspend account
+          </Btn>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+function StripeLinkModal({ a, onClose }: { a: Acct; onClose: () => void }) {
+  const run = useAction();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const owner = a.owner || a.ownerEmail;
+  return (
+    <Modal
+      title="Send Stripe onboarding link"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn
+            kind="primary"
+            icon="send"
+            busy={busy}
+            onClick={async () => {
+              setBusy(true);
+              const r = await run(() => api<{ to: string }>('POST', `/hq/accounts/${a.id}/stripe-link`));
+              setBusy(false);
+              if (r) {
+                toast(`Stripe link emailed to ${r.to}`);
+                onClose();
+              }
+            }}
+          >
+            Email link
+          </Btn>
+        </>
+      }
+    >
+      <div className="stack">
+        <p>
+          {owner} gets an email with a link to finish verifying {a.name} with Stripe. The link opens Settings → Payments &amp; payouts after they sign in, which makes a fresh Stripe link each time, so it never expires.
+        </p>
+        {a.stripe === 'Not connected' && <p className="muted">{a.name} has no Stripe account yet. Sending the link creates its Express account first.</p>}
+        <Check
+          label={
+            <>
+              Also text the link to the owner <span className="tag">Planned</span>
+            </>
+          }
+          on={false}
+          onChange={() => {}}
+          disabled
+        />
+      </div>
+    </Modal>
+  );
+}
+
+interface PlanFull extends PlanInfo {
+  monthly: number;
+  feePct: number;
+}
+interface CouponInfo {
+  id: string;
+  name: string;
+  percentOff: number;
+  months: number;
+}
+
+function PlanModal({ a, onClose, onDone }: { a: Acct; onClose: () => void; onDone: () => void }) {
+  const run = useAction();
+  const toast = useToast();
+  const d = useLoad((s) => get<{ plans: PlanFull[]; coupons: CouponInfo[] }>('/hq/plans', s), []);
+  const [plan, setPlan] = useState(a.plan);
+  const [when, setWhen] = useState<'' | 'now' | 'renewal'>('');
+  const [coupon, setCoupon] = useState(a.coupon);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const plans = d.data?.plans ?? [];
+  const curPlan = plans.find((p) => p.id === a.plan);
+  const next = plans.find((p) => p.id === plan);
+  // The API's default: upgrades now (prorated), downgrades when the paid month ends.
+  const whenNow = when || (next && curPlan && next.monthly > curPlan.monthly ? 'now' : 'renewal');
+  const coupons: [string, string][] = [
+    ['', 'None'],
+    ['FIRSTMONTH', 'First month free'],
+    ...(d.data?.coupons ?? []).map((c) => [c.id, `${c.name} · ${c.percentOff}% off${c.months ? ` for ${c.months} ${c.months === 1 ? 'month' : 'months'}` : ''}`] as [string, string])
+  ];
+  if (a.coupon && !coupons.some(([id]) => id === a.coupon)) coupons.push([a.coupon, a.coupon]);
+  const changed = plan !== a.plan || coupon !== a.coupon;
+  return (
+    <Modal
+      title={`Change plan · ${a.name}`}
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn
+            kind="primary"
+            busy={busy}
+            disabled={!changed}
+            onClick={async () => {
+              setBusy(true);
+              const body = { ...(plan !== a.plan ? { plan, when: whenNow } : {}), ...(coupon !== a.coupon ? { coupon } : {}), note: note.trim() };
+              const r = await run(() => api<{ billing: { pending: { plan: string; at: string } | null } }>('PATCH', `/hq/accounts/${a.id}`, body));
+              setBusy(false);
+              if (!r) return;
+              toast(plan !== a.plan && r.billing.pending?.plan === plan ? `Plan change scheduled for ${longDate(r.billing.pending.at)} · synced to Stripe Billing` : 'Saved · synced to Stripe Billing');
+              onDone();
+            }}
+          >
+            Change plan
+          </Btn>
+        </>
+      }
+    >
+      {d.error && <ErrorBox error={d.error} retry={d.reload} />}
+      {!d.data && !d.error ? (
+        <Loading />
+      ) : (
+        <div className="stack">
+          <div className="stack sm">
+            {plans.map((p) => (
+              <label key={p.id} className={`opt ${p.id === plan ? 'on' : ''}`}>
+                <input type="radio" name="ap" checked={p.id === plan} onChange={() => setPlan(p.id)} />
+                <span>
+                  <b>
+                    {p.name}
+                    {p.id === a.plan ? ' · current' : ''}
+                  </b>
+                  <span>
+                    {money(p.monthly)} / month · {p.feePct}% per booking
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {plan !== a.plan && (
+            <Field label="When" hint={a.billing === 'trialing' ? 'In the free trial nothing is charged either way; the new price applies when the trial ends.' : undefined}>
+              <Sel
+                value={whenNow}
+                options={[
+                  ['renewal', 'Next billing date'],
+                  ['now', 'Now, prorated']
+                ]}
+                onChange={(v) => setWhen(v as 'now' | 'renewal')}
+              />
+            </Field>
+          )}
+          <Field label="Coupon">
+            <Sel value={coupon} options={coupons} onChange={setCoupon} />
+          </Field>
+          <Field label="Note for the audit log">
+            <input className="in" value={note} maxLength={400} placeholder="Why the change" onChange={(e) => setNote(e.target.value)} />
+          </Field>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+const SUSPEND_REASONS = ['Unpaid subscription', 'Terms of service', 'Fraud review', 'Owner request'];
+
+function SuspendModal({ a, onClose, onDone }: { a: Acct; onClose: () => void; onDone: () => void }) {
+  const run = useAction();
+  const [reason, setReason] = useState(SUSPEND_REASONS[0]);
+  const [detail, setDetail] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal
+      title={`Suspend ${a.name}?`}
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn
+            kind="primary"
+            cls="danger-solid"
+            busy={busy}
+            onClick={async () => {
+              setBusy(true);
+              const ok = await run(() => api('PATCH', `/hq/accounts/${a.id}`, { status: 'suspended', note: [reason, detail.trim()].filter(Boolean).join(' · ').slice(0, 400) }), `${a.name} suspended`);
+              setBusy(false);
+              if (ok) onDone();
+            }}
+          >
+            Suspend account
+          </Btn>
+        </>
+      }
+    >
+      <div className="stack">
+        <Callout tone="danger" icon="alert">
+          <b>Websites stay up but stop taking bookings.</b> The team can’t open the dashboard until you reactivate the account; Makana staff still can. Existing bookings still run, and payouts continue unless Stripe pauses them.
+        </Callout>
+        <Field label="Reason">
+          <Sel value={reason} options={SUSPEND_REASONS} onChange={setReason} />
+        </Field>
+        <Field label="Details" hint="Kept in the HQ audit log with the reason.">
+          <textarea className="ta" style={{ minHeight: 70 }} value={detail} maxLength={300} onChange={(e) => setDetail(e.target.value)} />
+        </Field>
+        <p className="notice">
+          A message to the owner and a second Makana admin’s approval are <span className="tag">Planned</span>. Today the suspension starts at once and the owner sees “This account is suspended. Contact Makana support.”
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
+/** HQ pages that aren't built yet, each with its own issue. The API for them already exists. */
+const HQ_PLANNED: Record<string, [title: string, sub: string, icon: string, issue: number]> = {
+  '/hq': ['Platform overview', 'Revenue, bookings and accounts across Makana, and what needs attention.', 'activity', 11],
+  '/hq/infra': ['Domains & services', 'Custom domains, certificates and the health of Makana’s services.', 'server', 12],
+  '/hq/support': ['Support', 'Tickets from businesses on Makana.', 'buoy', 13],
+  '/hq/plans': ['Plans & fees', 'Makana’s plans, booking fees and coupons.', 'wallet', 14],
+  '/hq/audit': ['Audit log', 'What Makana staff did, and when.', 'history', 15]
+};
+
+/** An HQ route with no page yet: says so instead of showing another page. */
+export function HqPlanned({ path }: { path: string }) {
+  const p = HQ_PLANNED[path];
+  if (!p) {
+    return (
+      <p className="muted">
+        That page doesn’t exist.{' '}
+        <Link to="/hq/accounts" cls="a-link">
+          Go to Accounts
+        </Link>
+      </p>
+    );
+  }
+  const [title, sub, icon, issue] = p;
+  return (
+    <>
+      <Crumbs items={[[null, title]]} />
+      <PageHead title={title} sub={sub} />
+      <section className="card">
+        <Empty
+          icon={icon}
+          title={
+            <>
+              {title} <span className="tag">Planned</span>
+            </>
+          }
+          action={
+            <div className="row tight" style={{ justifyContent: 'center' }}>
+              <Link to="/hq/accounts" cls="btn">
+                Accounts
+              </Link>
+              <Link to="/hq/requests" cls="btn">
+                Access requests
+              </Link>
+            </div>
+          }
+        >
+          This page isn’t built yet (issue #{issue}). Accounts and Access requests work today.
+        </Empty>
+      </section>
     </>
   );
 }

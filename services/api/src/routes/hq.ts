@@ -31,7 +31,7 @@ import { createSite } from '../sites.ts';
 import { checkDomain } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { plansOf } from './settings.ts';
-import { ensureConnected, onboardingUrls } from '../connect.ts';
+import { dueWords, ensureConnected, onboardingUrls } from '../connect.ts';
 import { billingOf, changePlan, FIRST_MONTH_FREE, monthlyRevenue, setCoupon, startPlan, TRIAL_DAYS } from '../billing.ts';
 import { metrics } from '../metrics.ts';
 
@@ -172,6 +172,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
         const gmv = recent.reduce((s, o) => s + Math.max(0, o.paid - o.refunded), 0);
         const plan = plans.find((x) => x.id === a.plan) ?? plans[0];
         const owner = members.find((m) => m.role === 'owner');
+        const ownerUser = owner ? await p.db.get<User>(P.user(owner.uid)) : null;
         const stripe = settings?.payments?.status ?? 'not-connected';
         const live = sites.filter((s) => s.status === 'live').length;
         return {
@@ -187,7 +188,16 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
           liveSites: live,
           owner: owner?.name || owner?.email || '',
           ownerEmail: owner?.email ?? '',
+          /** When the owner last signed in, or null if they never have (the invite is still waiting). */
+          ownerSignInAt: ownerUser?.lastSignInAt ?? null,
           since: a.createdAt,
+          createdAt: a.createdAt,
+          suspended: a.status === 'suspended',
+          /** What Stripe still needs, in plain words, and why payouts or charges are off. */
+          stripeDue: dueWords(settings?.payments?.due ?? []),
+          stripeReason: settings?.payments?.disabledReason ?? '',
+          /** Every address of every site, for search. */
+          domains: [...new Set(sites.flatMap((s) => [`${s.handle}.${p.config.siteDomain}`, ...s.domains.map((d) => d.host)]))],
           gmv,
           fees: Math.round((gmv * plan.feePct) / 100),
           orders30: recent.length,
