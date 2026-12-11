@@ -108,16 +108,18 @@ code { overflow-wrap: anywhere; }
 .me-btn .av { width: 38px; height: 38px; font-size: 13px; }
 .side .fade { transition: opacity .14s; }
 
-/* collapsed icon rail (wide screens). Hover or keyboard focus opens it over the page without moving the content */
+/* collapsed icon rail (wide screens). Hover, keyboard focus or an open account menu opens it over the page without
+   moving the content. It uses :focus-visible, not :focus-within, so a link clicked with the mouse (which keeps focus)
+   doesn't hold the rail open after the pointer leaves; tabbing in still opens it. */
 @media (min-width: 961px) {
   body.rail .app { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
   body.rail .side { width: var(--rail-w); }
-  body.rail .side:hover, body.rail .side:focus-within { width: var(--side-w); box-shadow: 24px 0 60px -24px rgb(0 0 0 / .55); transition-delay: .05s; }
-  body.rail .side:not(:hover):not(:focus-within) .fade { opacity: 0; pointer-events: none; }
-  body.rail .side:not(:hover):not(:focus-within) .pin-btn { display: none; }
-  body.rail .side:not(:hover):not(:focus-within) .nav .count { position: absolute; left: 35px; top: 9px; min-width: 0; width: 9px; height: 9px; padding: 0; font-size: 0; line-height: 0; box-shadow: 0 0 0 2px #0e0e10; }
-  body.rail .side:not(:hover):not(:focus-within) .nav-label { opacity: 0; }
-  body.rail .side:not(:hover):not(:focus-within) .nav a.on::before { display: none; }
+  body.rail .side:is(:hover, :has(:focus-visible), :has([aria-expanded="true"])) { width: var(--side-w); box-shadow: 24px 0 60px -24px rgb(0 0 0 / .55); transition-delay: .05s; }
+  body.rail .side:not(:hover, :has(:focus-visible), :has([aria-expanded="true"])) .fade { opacity: 0; pointer-events: none; }
+  body.rail .side:not(:hover, :has(:focus-visible), :has([aria-expanded="true"])) .pin-btn { display: none; }
+  body.rail .side:not(:hover, :has(:focus-visible), :has([aria-expanded="true"])) .nav .count { position: absolute; left: 35px; top: 9px; min-width: 0; width: 9px; height: 9px; padding: 0; font-size: 0; line-height: 0; box-shadow: 0 0 0 2px #0e0e10; }
+  body.rail .side:not(:hover, :has(:focus-visible), :has([aria-expanded="true"])) .nav-label { opacity: 0; }
+  body.rail .side:not(:hover, :has(:focus-visible), :has([aria-expanded="true"])) .nav a.on::before { display: none; }
 }
 
 .main { display: flex; flex-direction: column; min-height: 100vh; }
