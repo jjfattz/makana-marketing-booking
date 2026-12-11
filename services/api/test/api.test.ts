@@ -101,6 +101,24 @@ test('staff create an account; the owner signs in and sees it', async () => {
   assert.equal(me.json.accounts[0].role, 'owner');
   const member = await p.db.get<any>(P.member(accountId, me.json.user.id));
   assert.equal(member.status, 'active', 'first sign-in activates the invite');
+  // HQ's Accounts page: the status words its pills check, the Created column, the owner's last sign-in, search by domain.
+  const row = (await call('GET', '/v1/hq/accounts', staffToken)).json.find((a: any) => a.id === accountId);
+  assert.equal(row.status, 'Onboarding');
+  assert.equal(row.stripe, 'Pending', 'provisioning made the Express account; the owner hasn’t finished onboarding');
+  assert.equal(row.createdAt, r.json.createdAt);
+  assert.equal(row.owner, 'Leilani Kahale');
+  assert.ok(row.ownerSignInAt, 'the owner just signed in');
+  assert.equal(row.suspended, false);
+  assert.deepEqual(row.stripeDue, []);
+  assert.ok(Array.isArray(row.domains));
+  // Suspending shows as Suspended and locks the team out; reactivating undoes it.
+  assert.equal((await call('PATCH', `/v1/hq/accounts/${accountId}`, staffToken, { status: 'suspended', note: 'Terms of service' })).status, 200);
+  const sus = (await call('GET', '/v1/hq/accounts', staffToken)).json.find((a: any) => a.id === accountId);
+  assert.equal(sus.status, 'Suspended');
+  assert.equal(sus.suspended, true);
+  assert.equal((await call('GET', `/v1/accounts/${accountId}/tours`, ownerToken)).status, 403);
+  assert.equal((await call('PATCH', `/v1/hq/accounts/${accountId}`, staffToken, { status: 'active' })).status, 200);
+  assert.equal((await call('GET', `/v1/accounts/${accountId}/tours`, ownerToken)).status, 200);
   // Non-staff can't create accounts.
   assert.equal((await call('POST', '/v1/hq/accounts', ownerToken, { name: 'X', ownerEmail: 'x@example.com' })).status, 403);
 });

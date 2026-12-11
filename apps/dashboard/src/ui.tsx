@@ -57,7 +57,7 @@ export const Callout = ({ tone = 'info', icon = 'info', children }: { tone?: str
     <div>{children}</div>
   </div>
 );
-export const Empty = ({ icon, title, children, action }: { icon: string; title: string; children?: ReactNode; action?: ReactNode }) => (
+export const Empty = ({ icon, title, children, action }: { icon: string; title: ReactNode; children?: ReactNode; action?: ReactNode }) => (
   <div style={{ display: 'grid', justifyItems: 'center', textAlign: 'center', gap: 8, padding: '40px 16px' }}>
     <span className="ico-tile" style={{ width: 48, height: 48 }}>
       <Icon n={icon} cls="lg" />

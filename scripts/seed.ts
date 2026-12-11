@@ -870,9 +870,14 @@ for (const [name, handle, kind, plan, ownerName, email, stripe, since, siteHandl
   // Suppliers that are on Makana: Kai Ocean's resold tours pay them their net through Stripe.
   if (partnerId[name]) await p.db.update(P.partner(a, partnerId[name]!), { accountId: acct.id });
   for (const m of await p.db.list<Member>(P.members(acct.id))) await p.db.update(P.member(acct.id, m.uid), { status: 'active' });
+  // HQ's account drawer shows the owner's last sign-in: a few hours to a few days ago.
+  const signedIn = { 'aloha-concierge': 3, 'kona-reef': 26, 'ohana-luau': 6, 'maui-sky-zip': 70, halekai: 200 }[handle] ?? 12;
+  await p.db.update(P.user((await userForEmail(p, email)).id), { lastSignInAt: new Date(Date.now() - signedIn * 36e5).toISOString() });
   if (siteHandle) {
     const ownerTok = (await p.issuer.issue({ uid: (await userForEmail(p, email)).id, email, staff: false })).token;
     const site = await call(ownerTok, 'POST', `/accounts/${acct.id}/sites`, { name, handle: siteHandle });
+    // A live website is part of what makes HQ count a business as Active rather than Onboarding.
+    await call(ownerTok, 'POST', `/accounts/${acct.id}/sites/${site.id}/publish`);
     // HQ's Domains & services page: one certificate stuck provisioning, one that Google couldn't issue. These
     // .example names can't be connected through the API, so they're added here and then checked for real.
     if (handle === 'maui-sky-zip' || handle === 'ohana-luau') {
