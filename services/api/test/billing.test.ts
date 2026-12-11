@@ -225,6 +225,32 @@ test('coupons: staff create them; on a trial they wait for the first paid invoic
   assert.deepEqual(((await v.billing()).invoices[0] as { total: number }).total, 0);
 });
 
+test('HQ Plans & fees: create and change plans, fee rules, each in the audit log', async () => {
+  const w = await world('growth');
+  const log = async () => ((await w.call('GET', '/v1/hq/audit', w.staff)).json as { what: string }[]).map((x) => x.what);
+  const enterprise = { id: 'enterprise', name: 'Enterprise', monthly: 79900, feePct: 0.8, feeFixed: 0, sites: 1000, seats: 1000, features: ['Unlimited websites', 'Unlimited seats', 'Priority support'] };
+  const made = await w.call('PUT', '/v1/hq/plans/enterprise', w.staff, enterprise);
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  // Same name, different id: refused.
+  assert.equal((await w.call('PUT', '/v1/hq/plans/enterprise-2', w.staff, { ...enterprise, id: 'enterprise-2', name: 'enterprise' })).status, 409);
+  const growth = (await w.call('GET', '/v1/hq/plans', w.staff)).json.plans.find((x: { id: string }) => x.id === 'growth');
+  const changed = await w.call('PUT', '/v1/hq/plans/growth', w.staff, { ...growth, monthly: 16900, feePct: 1.4 });
+  assert.equal(changed.status, 200, JSON.stringify(changed.json));
+  const got = (await w.call('GET', '/v1/hq/plans', w.staff)).json;
+  assert.deepEqual(got.plans.map((x: { id: string }) => x.id), ['starter', 'growth', 'pro', 'enterprise']);
+  assert.equal(got.plans[1].accounts, 1);
+  assert.deepEqual(got.rules, { resale: true, refundFee: true, minFee: false });
+  assert.equal(got.minFee, 50);
+  // The new fee applies to the account at once.
+  assert.equal((await w.billing()).plan.feePct, 1.4);
+  assert.equal((await w.call('PUT', '/v1/hq/fee-rules', w.staff, { resale: true, refundFee: false, minFee: true })).status, 200);
+  assert.deepEqual((await w.call('GET', '/v1/hq/plans', w.staff)).json.rules, { resale: true, refundFee: false, minFee: true });
+  const lines = await log();
+  for (const x of ['Created plan Enterprise · $799 a month · 0.8% per booking', 'Changed plan Growth · $149 → $169 a month · fee 1.5% → 1.4%', 'Fee rule · Refund platform fee with full refunds off', 'Fee rule · Minimum fee per booking ($0.50) on']) assert.ok(lines.includes(x), `${x}\n${lines.join('\n')}`);
+  // Only staff.
+  assert.equal((await w.call('PUT', '/v1/hq/fee-rules', w.owner, { resale: false, refundFee: false, minFee: false })).status, 403);
+});
+
 test('HQ changes plans now (prorated) or at renewal', async () => {
   const w = await world('growth');
   await w.call('POST', `${w.A}/billing/card`, w.owner, { card: GOOD });
