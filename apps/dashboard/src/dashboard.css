@@ -87,3 +87,6 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 
 /* Websites cards (#16): the hero's own image fills the mockup's mini-site the way its placeholder art does. */
 .mini-site .hero img.scene { position: absolute; inset: 0; object-fit: cover; }
+
+/* Website Overview's Health card (#18): rows still waiting on something (DNS, a certificate) in the warning colour. */
+.check .i.warn { color: var(--warn); }

@@ -64,6 +64,7 @@ export async function createSite(p: Platform, store: ThemeStore, account: Accoun
     tourPrefix: 'tours',
     categoryPrefix: 'activities',
     locale: account.locale.split('-')[0] || 'en',
+    edits: {},
     createdAt: now,
     updatedAt: now
   };
@@ -205,4 +206,60 @@ export function repointMenu(items: MenuItem[], from: string, to: string): [MenuI
       return { ...i, url, ...(i.items ? { items: walk(i.items) } : {}) };
     });
   return [walk(items), changed];
+}
+
+/**
+ * Notes an edit that changes the built pages but leaves no timestamp of its own (site settings, menus, deleted pages
+ * and redirects) in `site.edits`, so `pendingChanges` can count it. Entries from before the live version are dropped.
+ */
+export async function noteEdit(p: Platform, a: string, siteId: string, key: string): Promise<void> {
+  await p.db.transaction(async (tx) => {
+    const site = await tx.get<Site>(P.site(a, siteId));
+    if (!site) return;
+    const live = site.liveVersion != null ? await tx.get<Deploy>(P.deploy(a, siteId, `v${site.liveVersion}`)) : null;
+    const edits = Object.fromEntries(Object.entries(site.edits ?? {}).filter(([, at]) => !live || at > live.createdAt));
+    tx.update(P.site(a, siteId), { edits: { ...edits, [key]: nowIso() } });
+  });
+}
+
+/**
+ * What the next publish would change on the live site (#18, the site page's "Publish N changes"), counted from
+ * timestamps after the live version was built: one for each page (with the template file made for it; a draft only
+ * when the live site has it, since it's being taken off), main-theme file, redirect, tour and category on the site;
+ * one for a different main theme; one for a theme file reverted since; and one for each entry in `site.edits`
+ * (settings, menus, deletions). Tour prices and availability come from the API live, but names, photos and
+ * descriptions are built into the pages, so tour edits count. null when the site has never been published.
+ */
+export async function pendingChanges(p: Platform, account: Account, site: Site): Promise<number | null> {
+  if (site.liveVersion == null) return null;
+  const live = await p.db.get<Deploy>(P.deploy(account.id, site.id, `v${site.liveVersion}`));
+  if (!live) return null;
+  const since = live.createdAt;
+  const [data, redirects, theme, built] = await Promise.all([
+    siteData(p, account, site),
+    p.db.list<Redirect>(P.redirects(account.id, site.id)),
+    site.mainThemeId ? p.db.get<Theme>(P.theme(account.id, site.id, site.mainThemeId)) : null,
+    p.sites
+      .get(`${site.id}/v${site.liveVersion}/_makana/site.json`)
+      .then((b) => (b ? new Set(JSON.parse(b.toString('utf8')).pages as string[]) : null))
+      .catch(() => null)
+  ]);
+  const after = (at: string | undefined) => !!at && at > since;
+  // A draft page changes the live site only when it's on it now (it was unpublished since).
+  const edited = data.pages.filter((x) => after(x.updatedAt));
+  const pages = edited.filter((x) => x.status === 'published' || !built || built.has(x.path));
+  // A new page's own template file is part of that page's change (and of nothing, for a new draft).
+  const pageFiles = new Set(edited.map((x) => `templates/${x.template}.json`));
+  let n = pages.length;
+  if (theme && theme.id !== live.themeId) n++;
+  else if (theme) {
+    const files = Object.entries(theme.files).filter(([path, f]) => after(f.updatedAt) && !pageFiles.has(path)).length;
+    // A revert removes the file's entry, so only the theme's own time shows it.
+    n += files || (after(theme.updatedAt) && !edited.length ? 1 : 0);
+  }
+  n += redirects.filter((x) => after(x.createdAt)).length;
+  n += data.tours.filter((x) => after(x.updatedAt)).length;
+  n += data.categories.filter((x) => after(x.updatedAt)).length;
+  n += Object.values(site.edits ?? {}).filter(after).length;
+  return n;
 }

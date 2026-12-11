@@ -194,3 +194,49 @@ test('roles that cannot see orders get visits and booking rate without revenue',
   assert.equal(t.rate, 0.1);
   assert.deepEqual(t.pages, [{ path: '/', visits: 10, orders: 1, rate: 0.1 }]);
 });
+
+test('site status: edits waiting since the live version, the sitemap and a tour for the widget check (#18)', async () => {
+  const S = `${A}/sites/${siteId}`;
+  const status = async (id = siteId) => {
+    const r = await call('GET', `${A}/sites/${id}/status`);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    return r.json as { changes: number | null; sitemap: number | null; tours: number; tour: string | null };
+  };
+  const start = await status();
+  assert.equal(start.changes, 0);
+  assert.ok(start.sitemap! > 0, 'the live build has a sitemap');
+  assert.equal(start.tour == null, start.tours === 0);
+  const never = await status(other);
+  assert.equal(never.changes, null, 'a site that was never published has nothing to compare with');
+  assert.equal(never.sitemap, null);
+
+  // Each edited thing counts once, however many times it's saved.
+  await call('POST', `${S}/pages`, { title: 'Private charters', path: '/charters' });
+  assert.equal((await status()).changes, 0, 'a new draft page and its template change nothing on the live site');
+  const pg = (await call('POST', `${S}/pages`, { title: 'Reef safety', path: '/reef-safety', status: 'published' })).json;
+  assert.equal((await status()).changes, 1, 'the page, with the template file made for it');
+  await call('PATCH', `${S}/pages/${pg.id}`, { title: 'Reef safety tips' });
+  assert.equal((await status()).changes, 1);
+  await call('POST', `${S}/redirects`, { from: '/old-reef', to: '/reef-safety' });
+  assert.equal((await status()).changes, 2);
+  const menu = (await call('GET', `${S}/menus`)).json[0];
+  await call('PUT', `${S}/menus/${menu.handle}`, menu);
+  await call('PUT', `${S}/menus/${menu.handle}`, menu);
+  assert.equal((await status()).changes, 3, 'menus have no timestamp, so the site notes the edit');
+  await call('PATCH', S, { security: { forceHttps: true, hsts: false } });
+  assert.equal((await status()).changes, 3, 'security settings go to the edge at once, not through a publish');
+  await call('PATCH', S, { analytics: { ga4: 'G-TEST000001', metaPixel: '' } });
+  assert.equal((await status()).changes, 4);
+  await call('DELETE', `${S}/pages/${pg.id}`);
+  assert.equal((await status()).changes, 5, 'the deletion counts, and the template file left behind now counts on its own');
+
+  const pub = await call('POST', `${S}/publish`);
+  assert.equal(pub.status, 200, JSON.stringify(pub.json));
+  assert.equal((await status()).changes, 0, 'publishing puts every edit live');
+  await call('PATCH', S, { analytics: { ga4: 'G-TEST000001', metaPixel: '' } });
+  assert.equal((await status()).changes, 0, 'saving the same value is not a change');
+  const site = (await call('GET', S)).json;
+  const data = JSON.parse((await call('GET', `${S}/themes/${site.mainThemeId}/file?path=config/settings_data.json`)).json.content);
+  await call('PUT', `${S}/themes/${site.mainThemeId}/settings`, { data: { ...data, current: { ...data.current, x: 1 } } });
+  assert.equal((await status()).changes, 1, 'a theme file saved in the design editor');
+});

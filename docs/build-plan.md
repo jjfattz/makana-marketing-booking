@@ -25,13 +25,13 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (108 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (109 tests).
 
 | Area | State |
 |---|---|
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
-| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card; the rest of that tab is labelled planned until #18), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page's tabs still need a side-by-side check (#18 to #21) |
+| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The other tabs still need a side-by-side check (#19 to #21) |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
@@ -59,7 +59,7 @@ the PR that finishes it. The list below came from comparing every dashboard page
 For each dashboard page: screenshot it next to the mockup (below), port the mockup's markup, seed whatever data makes
 it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
-**Already matching the mockup** (only data differences): Overview, the Websites list, Point of sale, Orders, the order page, Bookings,
+**Already matching the mockup** (only data differences): Overview, the Websites list, the website page's header and Overview tab, Point of sale, Orders, the order page, Bookings,
 Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests, Accounts, Domains & services, Support, Plans & fees and Audit log, and Settings and the tour
 editor (checked earlier).
 
@@ -72,7 +72,7 @@ editor (checked earlier).
    Stripe onboarding link" button (#10).
 5. ~~Custom domains~~ Done (#7), with the bare `makana.marketing` redirect and reserved handles. Before launch: try
    one real domain against Certificate Manager on the first deploy (see "Custom domains" in `infra/README.md`).
-6. ~~Count website visits~~ Done (#8). The site cards (#16) use `/sites/traffic`; the Overview tab (#18) can use
+6. ~~Count website visits~~ Done (#8). The site cards (#16) use `/sites/traffic`; the Overview tab (#18) uses
    `/sites/:s/traffic`.
 7. ~~Makana plan billing~~ Done (#9): Stripe Billing for subscriptions, Stripe Connect for the booking fee (the
    owner's decision, 2026-12-11). Before launch: set up Billing in Stripe as in "Stripe" in `infra/README.md` and
@@ -93,9 +93,9 @@ editor (checked earlier).
 12. ~~Websites list: the mockup's preview cards~~ Done (#16).
 13. ~~Google Analytics 4 and Meta pixel~~ Done (#17). Follow-up: show when saved IDs aren't on the live
     site yet (#48). No cookie banner for now (the owner's decision, 2026-12-11; see "Website analytics" below).
-14. Website page Overview tab: stats, health, top pages. #18. The tab exists since #17 with the Analytics card in its
-    right column and a "Planned" callout in the left; the site page still opens on Pages & URLs, so switch the default
-    tab (`SitePage` in `Websites.tsx`) to Overview when this lands.
+14. ~~Website page Overview tab: stats, health, top pages~~ Done (#18). Still planned there: page speed (Largest
+    paint) and the CDN's cache hit rate, which need real measurements (Chrome UX Report or the site's own beacon,
+    and Cloud CDN logs or Monitoring).
 15. Website page Embeds tab: script, components, allowed sites. #19
 16. Deploy history with Roll back and auto-publish. #20
 17. Editor: page settings panel, and render the desktop preview at desktop width. #21
@@ -139,7 +139,11 @@ SHOTS='[["dash-orders","dash:/orders"],["mock-orders","mock:#orders"]]' node scr
 WHO=jordan@makana.example SHOTS='[["dash-req","dash:/hq/requests"],["mock-req","mock:#hq-requests"]]' node scripts/compare/cdp.mjs scripts/compare/shoot.mjs
 ```
 
-Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full-page shot. Needs Google Chrome (set
+Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full-page shot. If another dev server
+already has :8787 and :5173, run your own on other ports and point the script at it: `PORT=8797
+DASHBOARD_URL=http://localhost:5183 npm run seed`, the same two variables for `node scripts/dev.ts --no-dashboard`,
+`VITE_API_URL=http://localhost:8797 npx vite --port 5183` in `apps/dashboard`, then `DASH=http://localhost:5183` for
+the screenshots. Needs Google Chrome (set
 `CHROME` if it isn't at the macOS default path). Mockup routes are the `R.<name>` keys in `mockup/assets/pages-*.js`.
 
 ## Conventions
@@ -387,4 +391,30 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   - The seed gives Kai Ocean Adventures `G-SAMPLE0001` (the mockup shows a GA4 ID and no pixel), a made-up ID so
     pages viewed locally don't report to anyone's real property. The owner approved it over the mockup's ID
     (2026-12-11).
+- **Website Overview tab** (#18; `SitePage`, `OverviewTab` and `HealthCard` in `apps/dashboard/src/pages/Websites.tsx`,
+  `GET /sites/:s/status` in `services/api/src/routes/sites.ts`).
+  - **Numbers**: `GET /sites/:s/traffic?days=30` (visits.ts). Changes are against the 30 days before. Revenue is
+    hidden for roles that can't see orders. The table shows the top 5 pages, as the mockup does (the API sends 10).
+  - **Health card, real checks only**: SSL and DNS come from the site's domains (Makana's certificate and DNS for a
+    site on its free address only). The booking widget row times a request from the browser to the public
+    availability API the calendar uses (`/v1/book/:acct/tours/:tour/sessions`, for the first tour the site sells).
+    Search indexing counts the `<url>`s in the live build's `sitemap.xml`, which `robots.txt` links. Submitting the
+    sitemap to Google Search Console isn't done, so the row doesn't claim it. CDN says "cache hit rate planned".
+    Largest paint is a KPI labelled Planned.
+  - **"Publish N changes"** (`pendingChanges` in `services/api/src/sites.ts`) counts from timestamps after the live
+    deploy's `createdAt`: pages (a new page's own template file is part of it; a draft only when the live build has its
+    path, meaning it's being taken off), main-theme files (a revert, which removes the file's entry, counts once
+    through the theme's time), a different main theme, redirects, and the site's tours and categories (their names
+    and photos are built into pages). Menus, site settings that go into the pages (name, tours, URL prefixes,
+    locale, analytics; not Force HTTPS or HSTS, which go to the edge at once) and deleted pages and redirects leave
+    no timestamp, so the routes note them in `site.edits` (key → when, via `noteEdit`). It's a count of edited
+    things, not a diff: saving a page twice counts once, and an edit undone by hand still counts until the next
+    publish. A deleted page's template file stays in the theme and counts too.
+  - **Default tab**: Overview, except a site that isn't live while a custom domain is still connecting opens on
+    Domains & SSL, as the mockup does for Kona Night Dives.
+  - **Not-live sites** get the mockup's callout (finish the domain in Domains & SSL, or publish) and still show the
+    Health and Analytics cards below it, so the IDs can be set before the first publish. The mockup shows only the
+    callout.
+  - The seed edits the main site after publishing it (a redirect, the Private events page made public, a search
+    description on the FAQ), so its button says "Publish 3 changes" like the mockup.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

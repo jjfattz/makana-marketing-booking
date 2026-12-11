@@ -281,6 +281,13 @@ export const Site = z.object({
   tourPrefix: slugString.default('tours'),
   categoryPrefix: slugString.default('activities'),
   locale: z.string().default('en'),
+  /**
+   * Edits that go into the built pages but leave no timestamp of their own (site settings, menus, deleted pages and
+   * redirects), as key → when, so "Publish N changes" can count them (`pendingChanges` in services/api/src/sites.ts).
+   * Keys: `settings`, `menu:<handle>`, `page-deleted:<id>`, `redirect-deleted:<id>`. Entries older than the live
+   * version are dropped on the next edit.
+   */
+  edits: z.record(z.string(), isoDate).default({}),
   createdAt: isoDate,
   updatedAt: isoDate
 });
