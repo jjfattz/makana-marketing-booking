@@ -1,10 +1,11 @@
 /** Settings: eleven sections with a side nav, ported from the mockup's pages-settings. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AccountSettings, AlertPrefs, CancelPolicy, EmailTemplate, Plan, Tour, Waiver } from '@makana/core';
+import type { AccountSettings, AlertPrefs, CancelPolicy, EmailTemplate, Plan, PlanBilling, Tour, Waiver } from '@makana/core';
 import { ALERT_EVENTS, WEBHOOK_EVENTS } from '@makana/core/calc';
 import { AREAS, ROLES, ROLE_LABELS, level, type Area } from '@makana/core/roles';
 import { Crumbs } from '../App.tsx';
-import { api, download, get, signOut, type Member, type Role } from '../api.ts';
+import { api, download, get, signOut, type ApiError, type Member, type Role } from '../api.ts';
+import { CardFields, type CardHandle } from './Pos.tsx';
 import { Avatar, Btn, Callout, Card, ErrorBox, Field, Icon, Loading, Modal, Pill, PopMenu, Switch, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 import { useAcct, useMe } from '../shared.tsx';
 import { Check, Dl, Meter, Table, ToggleRow, copyText, num, rel, stampIn, usd, usd2, useBusy, useQuery } from '../kit.tsx';
@@ -2190,42 +2191,136 @@ function HookModal({ onClose, onDone }: { onClose: () => void; onDone: () => voi
 
 /* ================= Makana plan ================= */
 
-type Billing = { plan: Plan; plans: Plan[]; usage: { sites: number; seats: number; texts: number; textLimit: number }; invoices: { id: string; period: string; amount: number; status: string }[] };
+type Invoice = { id: string; number: string; periodStart: string | null; periodEnd: string | null; total: number; paid: number; remaining: number; status: 'open' | 'paid' | 'void' | 'uncollectible'; attempts: number; nextAttempt: string | null; reason: string; url: string; pdf: string; created: string };
+type Billing = {
+  plan: Plan;
+  plans: Plan[];
+  usage: { sites: number; seats: number; texts: number; textLimit: number };
+  billing: Omit<PlanBilling, 'pending'> & { pending: { plan: string; at: string } | null; trialDays: number };
+  invoices: Invoice[];
+  payments: { kind: 'fake' | 'stripe'; publishableKey: string };
+};
+/** "Dec 14, 2026" */
+const longDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+const shortDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
+const BRANDS: Record<string, string> = { visa: 'Visa', mastercard: 'Mastercard', amex: 'American Express', discover: 'Discover' };
 
 function Billing() {
   const { a, acct, reloadMe } = useAcct();
   const d = useLoad((s) => get<Billing>(a('/billing'), s), []);
   const [allInv, setAllInv] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
+  const { busy, run } = useBusy();
   const confirm = useConfirm();
   const toast = useToast();
   if (!d.data) return <Wait d={d} />;
-  const { plan, plans, usage, invoices } = d.data;
+  const { plan, plans, usage, invoices, billing: b } = d.data;
+  const owner = acct.role === 'owner';
   const order = plans.map((p) => p.id);
+  const trial = b.status === 'trialing';
+  const free = trial || b.status === 'paused';
+  const pendingPlan = b.pending ? plans.find((p) => p.id === b.pending!.plan) : undefined;
+  const failing = b.status === 'past_due' || b.status === 'unpaid';
+  const due = invoices.filter((i) => i.status === 'open').reduce((s, i) => s + i.remaining, 0);
+  const nextTry = invoices.find((i) => i.status === 'open' && i.nextAttempt)?.nextAttempt;
+  const after = () => {
+    d.reload();
+    reloadMe();
+  };
   const change = async (p: Plan) => {
     const up = order.indexOf(p.id) > order.indexOf(plan.id);
-    if (!(await confirm({ title: `${up ? 'Upgrade' : 'Downgrade'} to ${p.name}?`, body: <p>{up ? `Starts today at ${usd(p.monthly)} a month. Your booking fee becomes ${p.feePct}%.` : `Your booking fee becomes ${p.feePct}% and the plan allows ${p.sites} websites and ${p.seats} seats.`}</p>, ok: up ? 'Upgrade now' : 'Downgrade' }))) return;
-    try {
-      await api('POST', a('/plan'), { plan: p.id });
-      toast(`${up ? 'Upgraded' : 'Changed'} to ${p.name}`);
-      d.reload();
-      reloadMe();
-    } catch (e) {
-      toast((e as Error).message, 'alert');
-    }
+    const keep = p.id === plan.id;
+    const body = keep
+      ? `You stay on ${p.name} and the switch to ${pendingPlan?.name} on ${longDate(b.pending?.at)} is cancelled.`
+      : free
+        ? `Starts today${trial ? `, free until your trial ends on ${longDate(b.trialEnd)}` : ''}. Then ${usd(p.monthly)} a month, and your booking fee becomes ${p.feePct}%.`
+        : up
+          ? `Starts today. You pay the difference for the rest of this month, then ${usd(p.monthly)} a month. Your booking fee drops to ${p.feePct}%.`
+          : `Starts at your next billing date, ${longDate(b.periodEnd)}. Until then you keep ${plan.name}. Then ${usd(p.monthly)} a month, your booking fee becomes ${p.feePct}%, and the plan allows ${p.sites >= 1000 ? 'unlimited' : p.sites} website${p.sites === 1 ? '' : 's'} and ${p.seats >= 1000 ? 'unlimited' : p.seats} team seats.`;
+    if (!(await confirm({ title: keep ? `Keep ${p.name}?` : `${up ? 'Upgrade' : 'Downgrade'} to ${p.name}?`, body: <p>{body}</p>, ok: keep ? `Keep ${p.name}` : up ? (free ? 'Upgrade' : 'Upgrade now') : 'Downgrade' }))) return;
+    await run(async () => {
+      const r = await api<{ effective: string }>('POST', a('/plan'), { plan: p.id });
+      toast(keep ? `Staying on ${p.name}` : r.effective === 'now' ? `${up ? 'Upgraded' : 'Changed'} to ${p.name}` : `Downgrade scheduled for ${longDate(r.effective)}`);
+      after();
+    });
   };
+  const payNow = () =>
+    run(async () => {
+      await api('POST', a('/billing/pay'));
+      toast('Paid · thanks!');
+      after();
+    });
+  const start = () =>
+    run(async () => {
+      const r = await api<{ status: string }>('POST', a('/billing/start'));
+      toast(r.status === 'trialing' ? 'Free trial started' : 'Plan started');
+      after();
+    });
   const lim = (n: number) => (n >= 1000 ? 'Unlimited' : num(n));
+  const cardBtn = owner && (
+    <Btn size="sm" kind={b.card ? '' : 'primary'} icon="card" onClick={() => setCardOpen(true)}>
+      {b.card ? 'Update card' : 'Add card'}
+    </Btn>
+  );
+  const notice =
+    b.status === 'none' ? (
+      <Callout tone="warn" icon="wallet">
+        <b>Your plan hasn’t started.</b> {owner ? 'Start it to begin your free trial.' : 'The owner can start it here.'}
+      </Callout>
+    ) : b.status === 'canceled' || b.status === 'incomplete_expired' ? (
+      <Callout tone="danger" icon="alert">
+        <b>Your subscription ended.</b> We couldn’t collect your plan payment. {owner ? `${b.card ? 'Check your card, then' : 'Add a card, then'} start your plan again.` : 'The owner can start it again here.'}
+      </Callout>
+    ) : b.status === 'paused' ? (
+      <Callout tone="warn" icon="wallet">
+        <b>Your free trial ended.</b> Your plan is paused until {owner ? 'you add' : 'the owner adds'} a card. The first month, {usd2(b.amount)}, is charged then.
+      </Callout>
+    ) : failing ? (
+      <Callout tone="danger" icon="alert">
+        <b>Your last payment{due ? ` of ${usd2(due)}` : ''} failed.</b> {nextTry ? `We’ll try your card again on ${longDate(nextTry)}.` : 'We won’t try again automatically.'} {owner ? 'Update your card or pay now.' : 'The owner can update the card here.'}
+      </Callout>
+    ) : trial ? (
+      <Callout tone="info" icon="clock">
+        <b>Free trial until {longDate(b.trialEnd)}.</b> {b.card ? `Your card ending ${b.card.last4} is charged ${usd2(b.amount)} then.` : `Add a card before then to keep your plan. Without one, it pauses.`}
+        {b.coupon?.waits ? ` ${b.coupon.name} (${b.coupon.percentOff}% off) starts with your first payment.` : ''}
+      </Callout>
+    ) : null;
   return (
     <>
-      <Head title="Makana plan" sub="Your subscription to Makana." />
+      <Head title="Makana plan" sub="Your subscription to Makana.">
+        {owner && (b.status === 'none' || b.status === 'canceled' || b.status === 'incomplete_expired') && (
+          <Btn kind="primary" busy={busy} onClick={start}>
+            Start plan
+          </Btn>
+        )}
+        {owner && failing && due > 0 && (
+          <Btn kind="primary" busy={busy} onClick={payNow}>
+            Pay {usd2(due)} now
+          </Btn>
+        )}
+      </Head>
       <div className="stack">
+        {notice}
+        {b.pending && pendingPlan && (
+          <Callout tone="info" icon="calendar">
+            <b>Switching to {pendingPlan.name} on {longDate(b.pending.at)}.</b> Until then you keep {plan.name} and its {plan.feePct}% booking fee.{' '}
+            {owner && (
+              <Btn size="sm" kind="ghost" busy={busy} onClick={() => change(plan)}>
+                Keep {plan.name}
+              </Btn>
+            )}
+          </Callout>
+        )}
         <div className={`grid ${plans.length >= 4 ? 'g4' : 'g3'}`}>
           {plans.map((p) => {
             const cur = p.id === plan.id;
+            const next = p.id === b.pending?.plan;
             return (
               <div key={p.id} className="card pad stack sm" style={cur ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 1px var(--accent)' } : undefined}>
                 <div className="row between">
                   <h3>{p.name}</h3>
-                  {cur && <Pill tone="accent">Current</Pill>}
+                  {cur && <Pill tone="accent">{trial ? 'Trial' : 'Current'}</Pill>}
+                  {next && <Pill tone="info">From {shortDate(b.pending?.at)}</Pill>}
                 </div>
                 <div>
                   <span style={{ font: '700 28px var(--display)' }}>{usd(p.monthly)}</span>
@@ -2240,8 +2335,8 @@ function Billing() {
                     {x}
                   </div>
                 ))}
-                {!cur && acct.role === 'owner' && (
-                  <Btn size="sm" onClick={() => change(p)}>
+                {!cur && !next && owner && b.status !== 'none' && (
+                  <Btn size="sm" busy={busy} onClick={() => change(p)}>
                     {order.indexOf(p.id) > order.indexOf(plan.id) ? 'Upgrade' : 'Downgrade'}
                   </Btn>
                 )}
@@ -2249,6 +2344,41 @@ function Billing() {
             );
           })}
         </div>
+        <Card title="Payment method" actions={cardBtn}>
+          <div className="row" style={{ gap: 12 }}>
+            <span className="ico-tile">
+              <Icon n="card" />
+            </span>
+            <span className="grow">
+              {b.card ? (
+                <>
+                  <b>
+                    {BRANDS[b.card.brand] ?? 'Card'} ending {b.card.last4}
+                  </b>
+                  <span className="sub" style={{ display: 'block' }}>
+                    Expires {String(b.card.expMonth).padStart(2, '0')}/{String(b.card.expYear).slice(-2)}
+                    {b.periodEnd && b.status === 'active' ? ` · next charge ${longDate(b.periodEnd)}` : ''}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <b>No card on file</b>
+                  <span className="sub" style={{ display: 'block' }}>
+                    {trial ? `Not needed until your trial ends on ${longDate(b.trialEnd)}.` : 'Needed to pay for your plan.'}
+                  </span>
+                </>
+              )}
+            </span>
+            {b.coupon && !b.coupon.waits && (!b.coupon.until || Date.parse(b.coupon.until) > Date.now()) && (
+              <Pill tone="ok">
+                {b.coupon.name} · {b.coupon.percentOff}% off{b.coupon.until ? ` until ${shortDate(b.coupon.until)}` : ''}
+              </Pill>
+            )}
+          </div>
+          <p className="notice" style={{ marginTop: 10 }}>
+            Your plan is billed by Makana through Stripe. Booking fees are separate: they’re taken from each payment before payout.
+          </p>
+        </Card>
         <Card title="Usage this month">
           {(
             [
@@ -2271,16 +2401,38 @@ function Billing() {
             <h2>Invoices</h2>
           </div>
           <div className="card-b flush">
-            <Table
+            <Table<Invoice>
               id="invoices"
               rows={allInv ? invoices : invoices.slice(0, 3)}
               sortable={false}
-              empty={<p className="muted" style={{ padding: 16 }}>Your first invoice arrives at the end of your first month.</p>}
+              empty={<p className="muted" style={{ padding: 16 }}>{trial ? `Your first invoice comes when your trial ends on ${longDate(b.trialEnd)}.` : 'No invoices yet.'}</p>}
               cols={[
-                { l: 'Invoice', f: (r) => r.id },
-                { l: 'Period', f: (r) => r.period },
-                { l: 'Amount', r: true, f: (r) => usd2(r.amount) },
-                { l: 'Status', f: (r) => <Pill tone={r.status === 'Paid' ? 'ok' : 'warn'}>{r.status}</Pill> }
+                {
+                  l: 'Invoice',
+                  f: (r) =>
+                    r.url ? (
+                      <a href={r.url} target="_blank" rel="noreferrer">
+                        {r.number || r.id}
+                      </a>
+                    ) : (
+                      r.number || r.id
+                    )
+                },
+                { l: 'Period', f: (r) => (r.reason === 'subscription_create' && r.total === 0 ? `Free trial · ${shortDate(r.periodStart)} – ${longDate(r.periodEnd)}` : r.reason === 'subscription_update' ? `Plan change · ${longDate(r.created)}` : r.periodStart ? `${shortDate(r.periodStart)} – ${longDate(r.periodEnd)}` : longDate(r.created)) },
+                { l: 'Amount', r: true, f: (r) => usd2(r.total) },
+                {
+                  l: 'Status',
+                  f: (r) =>
+                    r.status === 'paid' ? (
+                      <Pill tone="ok">Paid</Pill>
+                    ) : r.status === 'open' ? (
+                      <Pill tone={r.attempts ? 'danger' : 'warn'}>{r.attempts ? 'Failed' : 'Due'}</Pill>
+                    ) : r.status === 'void' ? (
+                      <Pill>Void</Pill>
+                    ) : (
+                      <Pill tone="danger">Unpaid</Pill>
+                    )
+                }
               ]}
             />
           </div>
@@ -2293,7 +2445,62 @@ function Billing() {
           )}
         </section>
       </div>
+      {cardOpen && (
+        <PlanCardModal
+          payments={d.data.payments}
+          title={b.card ? 'Update card' : 'Add card'}
+          note={b.status === 'paused' ? `Saving starts your plan and charges ${usd2(b.amount)} now.` : failing && due ? `Saving pays the ${usd2(due)} that’s due.` : trial ? `Nothing is charged until your trial ends on ${longDate(b.trialEnd)}.` : 'Used for your next invoice.'}
+          onClose={() => setCardOpen(false)}
+          onSave={async (pm) => {
+            const r = await api<{ error: string; status: string }>('POST', a('/billing/card'), pm);
+            setCardOpen(false);
+            if (r.error) toast(`Card saved, but ${r.error.charAt(0).toLowerCase()}${r.error.slice(1)}`, 'alert');
+            else toast(b.status === 'paused' ? 'Card saved · your plan is active' : failing ? 'Card saved · paid' : 'Card saved');
+            after();
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** The card for the Makana plan: Stripe's card field (Makana's own account), with the bank's 3D Secure check when asked. */
+function PlanCardModal({ payments, title, note, onClose, onSave }: { payments: Billing['payments']; title: string; note: string; onClose: () => void; onSave: (pm: Record<string, unknown>) => Promise<void> }) {
+  const card = useRef<CardHandle | null>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const go = async () => {
+    setBusy(true);
+    try {
+      const pm = await card.current!.read();
+      try {
+        await onSave(pm);
+      } catch (e) {
+        const det = (e as ApiError).details as { action?: string; clientSecret?: string } | undefined;
+        if (det?.action !== 'authenticate' || !det.clientSecret) throw e;
+        await onSave({ setupIntent: await card.current!.confirmSetup(det.clientSecret) });
+      }
+    } catch (e) {
+      toast((e as Error).message, 'alert');
+    }
+    setBusy(false);
+  };
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn kind="primary" icon="card" busy={busy} onClick={go}>
+            Save card
+          </Btn>
+        </>
+      }
+    >
+      <CardFields setup={{ payments: { kind: payments.kind, publishableKey: payments.publishableKey, status: 'enabled' } }} handle={card} />
+      <p className="notice">{note}</p>
+    </Modal>
   );
 }
 

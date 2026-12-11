@@ -25,7 +25,7 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (92 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (101 tests).
 
 | Area | State |
 |---|---|
@@ -38,6 +38,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. 3D Secure challenges are handled (the overlay and the payment page). Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists, allowed sites and partner credit for embeds (#19) |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
 | Stripe Connect (`services/api/src/connect.ts`, `routes/stripe.ts`) | Built (#6). Express accounts made by HQ provisioning or "Connect with Stripe", onboarding through account links (Settings → Payments & payouts and the welcome checklist), status synced on return and from `account.updated`. Destination charges with Makana's fee; resale with a supplier on Makana is a platform charge plus transfers (supplier net, seller the rest less the fee), reversed on refunds. Payout, refund-in-Stripe and dispute events. HQ "Send Stripe onboarding link" API (`POST /hq/accounts/:id/stripe-link`); the button waits on the Accounts drawer (#10). Never run against real Stripe: test keys first (see `infra/README.md`). "Recent payouts" in Settings is still an estimate from orders |
+| Makana plan billing (`services/api/src/billing.ts`, Settings → Makana plan) | Built (#9). Stripe Billing on Makana's platform account; the per-booking fee stays on Stripe Connect. Every new account starts a 30-day trial with no card (a provisioning step); without a card Stripe pauses it and adding one charges the first month. Card on file (Stripe's card field with a SetupIntent, 3D Secure handled), upgrades charged the prorated difference at once (nothing changes if declined), downgrades at the end of the paid month (or cancelled by choosing the current plan), real invoices with Paid / Due / Failed, "Pay now", failed-payment and trial-ending notices by dashboard and email, start again after Stripe cancels. HQ: "Waive the first month", plan changes now or at renewal and coupons (`PATCH /hq/accounts/:id`, `/hq/coupons`), real MRR and trials (`/hq/overview`, `/hq/plans`), "Plan payment failing" and "Trial ended without a card" attention items. Locally a fake Stripe keeps its state in `devBilling/` and the job runner lets its time pass (renewals, retries). Never run against real Stripe yet |
 | Partners & resale (resellers, suppliers, commissions, payouts) | Built for partners inside one account. A supplier partner linked to its Makana account (`partner.accountId`, set by Makana or the seed, never by the account) is paid by Stripe transfer. The cross-account network directory, which would set that link, is planned |
 | Promotions (promo codes, automatic discounts, gift cards) | Built and applied to orders: promo code and gift card fields in Point of sale, automatic discounts in every quote, uses and limits counted, gift cards redeemed as payment. Website checkout has promo code and gift card fields too. "Selected days" automatic discounts have no days to pick yet, so they never match |
 | Reports, Notifications | Built |
@@ -73,8 +74,9 @@ editor (checked earlier).
    one real domain against Certificate Manager on the first deploy (see "Custom domains" in `infra/README.md`).
 6. ~~Count website visits~~ Done (#8). The Overview tab (#18) and the site cards (#16) can use `/sites/:s/traffic` and
    `/sites/traffic`.
-7. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
-   decision on how Makana collects plan fees. #9
+7. ~~Makana plan billing~~ Done (#9): Stripe Billing for subscriptions, Stripe Connect for the booking fee (the
+   owner's decision, 2026-12-11). Before launch: set up Billing in Stripe as in "Stripe" in `infra/README.md` and
+   run a subscription through a test clock. The HQ pages for it come with #10, #11 and #14 (the API is ready).
 8. **Set up makanamarketing.com**: SendGrid sending domain (sign-in codes need it), DNS at Namecheap with the first
    deploy, Stripe settings, and the public website the dashboard and themes already link to (`/help`, `/support`,
    `/docs/themes/harbor`). #31
@@ -83,7 +85,7 @@ editor (checked earlier).
 9. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
    The drawer's "Send Stripe onboarding link" calls `POST /hq/accounts/:id/stripe-link` (built).
 10. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
-   these already exists in `services/api/src/routes/hq.ts`; today these routes show the Accounts page. The
+   these already exists in `services/api/src/routes/hq.ts` (MRR, trials, plan MRR and coupons are real since #9); today these routes show the Accounts page. The
    "Create account manually" drawer and provisioning dialog in `Hq.tsx` are shared by Accounts and Access requests.
 
 ### Websites
@@ -244,4 +246,25 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   `stats/{day}` = `{ day, visits, pages: { path: n } }`, at most 200 paths a day, the rest in `(other)`. Pages
   published before paths were sent still count for the site. A page's booking rate counts the website orders whose
   `landing` (the page the guest booked on) is that page; revenue is hidden from roles that can't see orders.
+- **Makana plan billing** (`services/api/src/billing.ts`; adapter `packages/platform/src/billing.ts`). Plan
+  subscriptions are Stripe Billing on Makana's platform account, separate from Connect (the per-booking fee). Each
+  account is a Stripe customer (`stripeCustomers/{cus}` maps it back) with one subscription; products are
+  `makana-plan-<id>` and prices are found by lookup key `makana-plan-<id>-<cents>`, so changing a plan's price in HQ
+  makes a new price for new changes while existing subscribers keep theirs until they change plan. Makana's copy is
+  `accounts/{a}/config/billing` (`PlanBilling`) and `accounts/{a}/invoices/{id}`, written from Stripe's answers and
+  events; `account.plan` stays the source of truth for limits and the booking fee.
+  - **Trial**: 30 days, no card, `trial_settings.end_behavior.missing_payment_method = pause`. Saving a card on a
+    paused subscription resumes it with a new billing anchor today (first month charged). A second subscription
+    after one ended has no trial (`trialUsed`).
+  - **Plan changes**: during the trial or while paused, free and at once. Upgrades: `always_invoice` proration with
+    `pending_if_incomplete`, so a declined card changes nothing. Downgrades: the Stripe price changes at once with no
+    proration (the next invoice is at the new price) and `billing.pending` switches `account.plan` when the paid month
+    ends (job runner, or the renewal's subscription event). A pending downgrade is undone (back to `pending.from`)
+    before any other change, so Stripe prorates from what was paid. Staff can also downgrade "now" (a credit).
+  - **Coupons** are HQ's (`hqCoupons/{ID}`, also the Stripe coupon id; `FIRSTMONTH` is built in for "Waive the first
+    month"). Stripe counts a coupon's months from when it's applied, so a coupon given during the trial waits
+    (`coupon.waits`) and the job runner applies it 3 days before the trial ends.
+  - **Failed payments**: Stripe's Smart Retries, then it cancels. Makana marks `failingSince`, notifies everyone in
+    the dashboard and emails the owners on the first and last failure, and shows HQ attention items. Nothing is
+    suspended automatically; that stays a staff decision. MRR counts active and past-due subscriptions after coupons.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

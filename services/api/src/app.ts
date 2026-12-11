@@ -25,6 +25,7 @@ export { userForEmail, addMember } from './routes/account.ts';
 export { createAccount } from './routes/hq.ts';
 export { provisionAccount } from './provision.ts';
 export { connectedRef } from './connect.ts';
+export * as billing from './billing.ts';
 export * as booking from './booking.ts';
 export { P, type HostRecord } from './lib.ts';
 export { VisitCounter } from './visits.ts';

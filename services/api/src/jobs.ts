@@ -1,7 +1,7 @@
 /**
  * Scheduled work, run every few minutes: guest reminders and thank-you messages, alerts for payment links that
- * expired unpaid, each teammate's daily summary, Stripe transfers that failed, and custom domain checks (DNS records,
- * certificates, and removing the certificates of removed domains). Cloud Scheduler calls
+ * expired unpaid, each teammate's daily summary, Stripe transfers that failed, custom domain checks (DNS records,
+ * certificates, and removing the certificates of removed domains), and Makana plan changes that wait for renewal. Cloud Scheduler calls
  * POST /internal/jobs in production; the local dev server runs it every minute. Each step marks its work before sending, so overlapping or repeated
  * runs never send the same message twice.
  */
@@ -12,6 +12,7 @@ import { departures, notify, sendTemplate } from './booking.ts';
 import { retryDue } from './webhooks.ts';
 import { retryTransfers } from './connect.ts';
 import { checkAccountDomains, cleanupCerts } from './domains.ts';
+import { billingJobs } from './billing.ts';
 
 const H = 36e5;
 export type JobCounts = { reminders: number; thanks: number; expired: number; summaries: number; domains: number };
@@ -30,6 +31,8 @@ export async function runJobs(p: Platform, now = Date.now()): Promise<JobCounts>
   // Stripe transfers to suppliers and sellers that didn't go through the first time.
   await retryTransfers(p).catch((e) => console.error('jobs: transfers:', (e as Error).message));
   await cleanupCerts(p).catch((e) => console.error('jobs: certificates:', (e as Error).message));
+  // Makana plans: downgrades whose month ended, coupons waiting on trials (and locally, the fake Stripe's renewals).
+  await billingJobs(p, now).catch((e) => console.error('jobs: billing:', (e as Error).message));
   return total;
 }
 

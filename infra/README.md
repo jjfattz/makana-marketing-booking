@@ -99,13 +99,28 @@ for connected accounts (needed for separate charges and transfers). In the Strip
 
 1. Turn on Connect with Express accounts, and set the platform's branding, which Stripe shows during onboarding.
 2. Add two webhook endpoints, both at `https://api.makanamarketing.com/v1/stripe/webhook`:
-   - **Your account**: `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`.
+   - **Your account**: `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, and for plan billing
+     `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
+     `customer.subscription.paused`, `customer.subscription.resumed`, `customer.subscription.trial_will_end`,
+     `invoice.finalized`, `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`,
+     `invoice.voided`, `invoice.marked_uncollectible`.
    - **Connected accounts**: `account.updated`, `payout.paid`, `payout.failed`.
 3. Put both signing secrets in the secret, comma-separated, and redeploy the API:
    `printf %s "whsec_one,whsec_two" | gcloud secrets versions add stripe-webhook-secret --data-file=-`.
+4. **Plan billing** (Stripe Billing on the same platform account; see `services/api/src/billing.ts`). Nothing needs
+   creating by hand: the API makes a product per plan (`makana-plan-<id>`), a monthly price per amount (lookup key
+   `makana-plan-<id>-<cents>`) and staff coupons the first time they're used. In Billing settings:
+   - **Subscriptions and emails → Manage failed payments**: Smart Retries (Stripe's recommended 4 tries over 2
+     weeks are fine), then **cancel the subscription**. Makana tells the owner about each failure itself.
+   - **Customer emails**: turn on "Successful payments" (receipts) and turn off the failed-payment and
+     trial-ending emails, which Makana sends. Leave the customer portal off: the owner manages the plan in Settings →
+     Makana plan.
+   - Stripe Billing costs 0.7% of billing volume (pay as you go, no monthly fee) on top of card processing; confirm on
+     stripe.com/billing/pricing.
 
 Use test keys (`sk_test_…`, `pk_test_…`) first: Stripe's test onboarding accepts its test data, and the test card
-`4000 0027 6000 3184` exercises 3D Secure.
+`4000 0027 6000 3184` exercises 3D Secure. For plan billing, Stripe's test clocks can run a subscription through its
+trial, renewals and failed payments (card `4000 0000 0000 0341` saves but declines every charge).
 
 ### The dashboard
 

@@ -331,10 +331,10 @@ test('access requests: public form, staff approve, the new workspace is ready', 
   assert.equal(ok.json.request.accountId, ok.json.account.id);
   assert.deepEqual(
     ok.json.steps.map((s: any) => `${s.key}:${s.state}`),
-    ['workspace:done', 'payments:done', 'website:done', 'content:done', 'invite:done'],
+    ['workspace:done', 'payments:done', 'plan:done', 'website:done', 'content:done', 'invite:done'],
     'the dialog shows what provisioning actually did, including the Stripe Express account'
   );
-  assert.match(ok.json.steps[2].detail, /hanalei-bay-paddle\./);
+  assert.match(ok.json.steps[3].detail, /hanalei-bay-paddle\./);
   const kanoa = await token('kanoa@hanalei.example');
   const me = await call('GET', '/v1/me', kanoa);
   assert.equal(me.json.accounts[0].name, 'Hanalei Bay Paddle Co.');

@@ -518,7 +518,7 @@ function ProvisionModal({ p, onClose }: { p: Provisioning; onClose: () => void }
 /** "Create account manually": the same workspace an approved request gets, for businesses staff talked to directly. */
 function NewAccountDrawer({ onClose, onCreate }: { onClose: () => void; onCreate: (p: Provisioning) => void }) {
   const plans = usePlans();
-  const [d, setD] = useState({ name: '', ownerName: '', ownerEmail: '', kind: 'operator', plan: 'growth', timezone: 'Pacific/Honolulu', invite: true });
+  const [d, setD] = useState({ name: '', ownerName: '', ownerEmail: '', kind: 'operator', plan: 'growth', timezone: 'Pacific/Honolulu', invite: true, waiveFirstMonth: false });
   const planList = plans.data?.length ? plans.data : [{ id: 'growth', name: 'Growth' }];
   const ok = d.name.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.ownerEmail.trim());
   return (
@@ -566,7 +566,7 @@ function NewAccountDrawer({ onClose, onCreate }: { onClose: () => void; onCreate
         </Field>
       </div>
       <ToggleRow title="Send the owner an invite now" sub="Otherwise you can send it later from Accounts" on={d.invite} onChange={(invite) => setD({ ...d, invite })} />
-      <ToggleRow title="Waive the first month" sub="Planned: plan billing doesn’t charge anyone yet" on={false} onChange={() => {}} disabled />
+      <ToggleRow title="Waive the first month" sub="Applies a 100% coupon to the first paid month, after the 30-day trial" on={d.waiveFirstMonth} onChange={(waiveFirstMonth) => setD({ ...d, waiveFirstMonth })} />
     </Drawer>
   );
 }

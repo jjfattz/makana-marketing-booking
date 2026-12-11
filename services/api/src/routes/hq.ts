@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import {
   AccessRequest,
   Plan,
+  PlanCoupon,
   addDays,
   dayIn,
   fmtDate,
@@ -31,6 +32,7 @@ import { checkDomain } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { plansOf } from './settings.ts';
 import { ensureConnected, onboardingUrls } from '../connect.ts';
+import { billingOf, changePlan, FIRST_MONTH_FREE, monthlyRevenue, setCoupon, startPlan, TRIAL_DAYS } from '../billing.ts';
 import { metrics } from '../metrics.ts';
 
 const NewAccount = z.object({
@@ -44,12 +46,14 @@ const NewAccount = z.object({
   invite: z.boolean().default(true),
   /** A free address for the first website. Without one, `site: true` picks a free address from the name. */
   siteHandle: z.string().optional(),
-  site: z.boolean().default(false)
+  site: z.boolean().default(false),
+  /** A 100% coupon on the first paid month, after the free trial. */
+  waiveFirstMonth: z.boolean().default(false)
 });
 
 /** One provisioning step as it actually ran, for the "Creating …" dialog in HQ. */
 export interface ProvisionStep {
-  key: 'workspace' | 'payments' | 'website' | 'content' | 'invite';
+  key: 'workspace' | 'payments' | 'plan' | 'website' | 'content' | 'invite';
   title: string;
   detail: string;
   state: 'done' | 'failed' | 'skipped' | 'planned';
@@ -88,6 +92,13 @@ export async function createAccount(p: Platform, store: ThemeStore | null, b: z.
     steps.push({ key: 'payments', title: 'Create Stripe connected account', detail: `Express account ${stripe}. The owner finishes Stripe’s verification from the welcome checklist.`, state: 'done' });
   } catch (e) {
     steps.push({ key: 'payments', title: 'Create Stripe connected account', detail: `${(e as Error).message}. The owner can still connect Stripe from Settings → Payments & payouts.`, state: 'failed' });
+  }
+  try {
+    const plan = (await plansOf(p)).find((y) => y.id === account.plan);
+    const b = await startPlan(p, account, { coupon: x.waiveFirstMonth ? FIRST_MONTH_FREE.id : undefined });
+    steps.push({ key: 'plan', title: 'Start the Makana plan', detail: `${plan?.name ?? account.plan} in Stripe Billing (${b.subscription}), ${TRIAL_DAYS}-day free trial with no card${x.waiveFirstMonth ? ', then the first month free' : ''}`, state: 'done' });
+  } catch (e) {
+    steps.push({ key: 'plan', title: 'Start the Makana plan', detail: `${(e as Error).message}. The owner can start it from Settings → Makana plan.`, state: 'failed' });
   }
   if (store && (x.siteHandle || x.site)) {
     try {
@@ -150,11 +161,12 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     const plans = await plansOf(p);
     return Promise.all(
       accounts.map(async (a) => {
-        const [orders, sites, settings, members] = await Promise.all([
+        const [orders, sites, settings, members, billing] = await Promise.all([
           p.db.list<Order>(P.orders(a.id)),
           p.db.list<Site>(P.sites(a.id)),
           p.db.get<AccountSettings>(P.settings(a.id)),
-          p.db.list<Member>(P.members(a.id))
+          p.db.list<Member>(P.members(a.id)),
+          billingOf(p, a.id)
         ]);
         const recent = orders.filter((o) => o.createdAt.slice(0, 10) >= from && (o.status !== 'cancelled' || o.paid > 0));
         const gmv = recent.reduce((s, o) => s + Math.max(0, o.paid - o.refunded), 0);
@@ -180,6 +192,12 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
           fees: Math.round((gmv * plan.feePct) / 100),
           orders30: recent.length,
           monthly: plan.monthly,
+          /** What the subscription brings in a month (0 in a trial), and its Stripe Billing status. */
+          mrr: monthlyRevenue(billing),
+          billing: billing.status,
+          trialEnd: billing.status === 'trialing' ? billing.trialEnd : null,
+          pendingPlan: billing.pending?.plan ?? '',
+          coupon: billing.coupon?.id ?? '',
           weekly: Array.from({ length: 12 }, (_, i) => {
             const start = addDays(today, -7 * (11 - i) - 6);
             const end = addDays(start, 6);
@@ -212,7 +230,8 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
       active: stats.filter((a) => a.status === 'Active').length,
       gmv: stats.reduce((s, a) => s + a.gmv, 0),
       fees: stats.reduce((s, a) => s + a.fees, 0),
-      mrr: stats.filter((a) => a.status !== 'Suspended').reduce((s, a) => s + a.monthly, 0),
+      mrr: stats.reduce((s, a) => s + a.mrr, 0),
+      trials: stats.filter((a) => a.billing === 'trialing').length,
       liveSites: stats.reduce((s, a) => s + a.liveSites, 0),
       certProblems: domains.filter((d) => d.status === 'error'),
       weeks,
@@ -220,6 +239,8 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
       byPlan: Object.entries(stats.reduce<Record<string, number>>((m, a) => ((m[a.planName] = (m[a.planName] ?? 0) + 1), m), {})),
       byKind: { operator: stats.filter((a) => a.kind === 'operator').length, reseller: stats.filter((a) => a.kind === 'reseller').length, both: stats.filter((a) => a.kind === 'both').length },
       attention: [
+        ...stats.filter((a) => a.billing === 'past_due' || a.billing === 'unpaid').map((a) => ({ ic: 'wallet', tone: 'danger', title: `Plan payment failing · ${a.name}`, sub: 'Stripe Billing is retrying the card', href: `/hq/accounts?open=${a.id}` })),
+        ...stats.filter((a) => a.billing === 'paused').map((a) => ({ ic: 'wallet', tone: 'warn', title: `Trial ended without a card · ${a.name}`, sub: 'Plan paused', href: `/hq/accounts?open=${a.id}` })),
         ...stats.filter((a) => a.stripe === 'Restricted').map((a) => ({ ic: 'card', tone: 'danger', title: `Stripe restricted · ${a.name}`, sub: 'Payouts paused', href: `/hq/accounts?open=${a.id}` })),
         ...domains.filter((d) => d.status === 'error').map((d) => ({ ic: 'lock', tone: 'danger', title: `${d.liveAt ? 'Domain problem' : 'Certificate failed'} · ${d.host}`, sub: d.problem || d.account, href: '/hq/infra' })),
         ...(open.length ? [{ ic: 'inbox', tone: 'info', title: `${open.length} access request${open.length === 1 ? '' : 's'} waiting`, sub: `Oldest: ${ageText(open.map((x) => x.createdAt).sort()[0])}`, href: '/hq/requests' }] : []),
@@ -294,14 +315,36 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     return c.json({ ...account, steps }, 201);
   });
   r.patch('/hq/accounts/:id', async (c) => {
-    const b = await body(c, z.object({ plan: z.string().optional(), status: z.enum(['active', 'suspended']).optional(), note: z.string().max(400).default('') }));
+    const b = await body(
+      c,
+      z.object({
+        plan: z.string().optional(),
+        /** now: prorated at once; renewal: when the paid month ends. Default: upgrades now, downgrades at renewal. */
+        when: z.enum(['now', 'renewal']).optional(),
+        /** A coupon id to put on the subscription, or '' to take it off. */
+        coupon: z.string().optional(),
+        status: z.enum(['active', 'suspended']).optional(),
+        note: z.string().max(400).default('')
+      })
+    );
     const a = await p.db.get<Account>(P.account(c.req.param('id')));
     if (!a) throw notFound('Account not found');
-    if (b.plan && !(await plansOf(p)).some((x) => x.id === b.plan)) throw badRequest('Unknown plan');
-    const next = { ...a, ...(b.plan ? { plan: b.plan } : {}), ...(b.status ? { status: b.status } : {}), updatedAt: nowIso() };
-    await p.db.set(P.account(a.id), next);
-    await hqAudit(p, me(c), `${b.status === 'suspended' ? 'Suspended' : b.status === 'active' ? 'Reactivated' : 'Changed plan'} · ${a.name}${b.plan ? ` ${a.plan} → ${b.plan}` : ''}${b.note ? ` · ${b.note}` : ''}`);
-    return c.json(next);
+    const said: string[] = [];
+    if (b.plan && b.plan !== a.plan) {
+      // Through Stripe Billing: if Stripe refuses (a declined upgrade), nothing changes.
+      const r = await changePlan(p, a, b.plan, { when: b.when });
+      said.push(`Changed plan ${a.plan} → ${b.plan}${r.effective === 'now' ? '' : ` from ${r.effective.slice(0, 10)}`}`);
+    }
+    if (b.coupon !== undefined) {
+      await setCoupon(p, (await p.db.get<Account>(P.account(a.id)))!, b.coupon.trim().toUpperCase());
+      said.push(b.coupon ? `Coupon ${b.coupon.toUpperCase()}` : 'Removed coupon');
+    }
+    if (b.status) {
+      await p.db.update(P.account(a.id), { status: b.status, updatedAt: nowIso() });
+      said.push(b.status === 'suspended' ? 'Suspended' : 'Reactivated');
+    }
+    if (said.length) await hqAudit(p, me(c), `${said.join(' · ')} · ${a.name}${b.note ? ` · ${b.note}` : ''}`);
+    return c.json({ ...(await p.db.get<Account>(P.account(a.id)))!, billing: await billingOf(p, a.id) });
   });
   r.post('/hq/accounts/:id/invite', async (c) => {
     const a = await p.db.get<Account>(P.account(c.req.param('id')));
@@ -438,8 +481,31 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
   /* ---------- plans and the audit log ---------- */
 
   r.get('/hq/plans', async (c) => {
-    const [plans, stats, cfg] = await Promise.all([plansOf(p), accountStats(), p.db.get<Record<string, unknown>>('hqConfig/fees')]);
-    return c.json({ plans: plans.map((x) => ({ ...x, accounts: stats.filter((a) => a.plan === x.id).length })), rules: { resale: true, refundFee: true, minFee: false, ...(cfg ?? {}) } });
+    const [plans, stats, cfg, coupons] = await Promise.all([plansOf(p), accountStats(), p.db.get<Record<string, unknown>>('hqConfig/fees'), p.db.list<PlanCoupon>(P.coupons())]);
+    const on = (id: string) => stats.filter((a) => a.plan === id);
+    return c.json({
+      plans: plans.map((x) => ({ ...x, accounts: on(x.id).length, trials: on(x.id).filter((a) => a.billing === 'trialing').length, mrr: on(x.id).reduce((s, a) => s + a.mrr, 0) })),
+      rules: { resale: true, refundFee: true, minFee: false, ...(cfg ?? {}) },
+      trialDays: TRIAL_DAYS,
+      coupons: coupons.filter((x) => x.active).map((x) => ({ ...x, accounts: stats.filter((a) => a.coupon === x.id).length }))
+    });
+  });
+  /** Coupons staff can put on subscriptions. Removing one stops new uses; subscriptions that have it keep it. */
+  r.post('/hq/coupons', async (c) => {
+    const b = await body(c, PlanCoupon.omit({ active: true, createdAt: true }));
+    if (b.id === FIRST_MONTH_FREE.id || (await p.db.get(P.coupon(b.id)))) throw conflict(`There’s already a coupon ${b.id}`);
+    const coupon: PlanCoupon = { ...b, active: true, createdAt: nowIso() };
+    await p.billing.coupon(coupon);
+    await p.db.set(P.coupon(b.id), coupon);
+    await hqAudit(p, me(c), `Created coupon ${b.id} · ${b.percentOff}% off ${b.months ? `${b.months} month${b.months === 1 ? '' : 's'}` : 'forever'}`);
+    return c.json(coupon, 201);
+  });
+  r.delete('/hq/coupons/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!(await p.db.get(P.coupon(id)))) throw notFound('Coupon not found');
+    await p.db.update(P.coupon(id), { active: false });
+    await hqAudit(p, me(c), `Removed coupon ${id}`);
+    return c.json({ ok: true });
   });
   r.put('/hq/plans/:id', async (c) => {
     const b = await body(c, Plan.omit({ accounts: true }));

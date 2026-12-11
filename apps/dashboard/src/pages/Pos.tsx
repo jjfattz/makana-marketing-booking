@@ -602,7 +602,11 @@ function CustomerPicker({ onPick, onNew }: { onPick: (c: Customer) => void; onNe
 
 declare global {
   interface Window {
-    Stripe?: (pk: string) => { elements: () => { create: (k: string, o?: object) => { mount: (el: HTMLElement) => void; destroy: () => void } }; createPaymentMethod: (o: object) => Promise<{ paymentMethod?: { id: string }; error?: { message: string } }> };
+    Stripe?: (pk: string) => {
+      elements: () => { create: (k: string, o?: object) => { mount: (el: HTMLElement) => void; destroy: () => void } };
+      createPaymentMethod: (o: object) => Promise<{ paymentMethod?: { id: string }; error?: { message: string } }>;
+      confirmCardSetup: (clientSecret: string) => Promise<{ setupIntent?: { id: string; status: string }; error?: { message: string } }>;
+    };
   }
 }
 let stripeJs: Promise<void> | null = null;
@@ -613,6 +617,8 @@ const loadStripe = () =>
   }));
 export interface CardHandle {
   read: () => Promise<{ card?: { number: string; exp: string; cvc: string; zip?: string }; paymentMethod?: string }>;
+  /** Runs the bank's 3D Secure check for a saved card (a SetupIntent) and returns its id. */
+  confirmSetup: (clientSecret: string) => Promise<string>;
 }
 export function CardFields({ setup, handle, zip = '' }: { setup: Pick<PosSetup, 'payments'>; handle: React.RefObject<CardHandle | null>; zip?: string }) {
   const [f, setF] = useState({ number: '', exp: '', cvc: '', zip });
@@ -642,6 +648,13 @@ export function CardFields({ setup, handle, zip = '' }: { setup: Pick<PosSetup, 
       const r = await stripe.current.createPaymentMethod({ type: 'card', card: el.current });
       if (r.error || !r.paymentMethod) throw new Error(r.error?.message ?? 'Check the card details');
       return { paymentMethod: r.paymentMethod.id };
+    },
+    confirmSetup: async (secret) => {
+      // Locally the fake treats the client secret's SetupIntent as confirmed.
+      if (!live || !stripe.current) return secret.split('_secret_')[0]!;
+      const r = await stripe.current.confirmCardSetup(secret);
+      if (r.error || !r.setupIntent) throw new Error(r.error?.message ?? 'Your bank didn’t confirm the card');
+      return r.setupIntent.id;
     }
   };
   return (

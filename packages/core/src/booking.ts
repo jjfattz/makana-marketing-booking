@@ -699,3 +699,47 @@ export const Plan = z.object({
   accounts: z.number().int().default(0)
 });
 export type Plan = z.infer<typeof Plan>;
+
+/**
+ * A business's subscription to its Makana plan, as Makana keeps it (`accounts/{a}/config/billing`). Stripe Billing
+ * runs the subscription on Makana's platform account; this copy is written from Stripe's answers and events.
+ */
+export const PlanBilling = z.object({
+  customer: z.string().default(''),
+  subscription: z.string().default(''),
+  /** Stripe's subscription status; `none` until one is started. */
+  status: z.enum(['none', 'trialing', 'active', 'past_due', 'unpaid', 'paused', 'canceled', 'incomplete', 'incomplete_expired']).default('none'),
+  /** cents a month the subscription's price charges, before any coupon */
+  amount: cents.default(0),
+  trialEnd: z.string().nullable().default(null),
+  periodStart: z.string().nullable().default(null),
+  periodEnd: z.string().nullable().default(null),
+  /** The free trial was used, so a new subscription is charged from the start. */
+  trialUsed: z.boolean().default(false),
+  card: z.object({ brand: z.string(), last4: z.string(), expMonth: z.number(), expYear: z.number() }).nullable().default(null),
+  /** A downgrade that starts when the paid month ends. The plan's limits and fee change then. */
+  pending: z.object({ plan: z.string(), at: isoDate, /** the price before, to undo it */ from: z.string().default('') }).nullable().default(null),
+  /**
+   * A staff coupon. `waits`: the subscription is in its trial and the coupon goes on 3 days before the first paid
+   * invoice (Stripe counts its months from then). `until` is when it stops taking money off; null is forever.
+   */
+  coupon: z.object({ id: z.string(), name: z.string(), percentOff: z.number(), months: z.number().default(0), waits: z.boolean().default(false), until: z.string().nullable().default(null) }).nullable().default(null),
+  /** When payments started failing; cleared once an invoice is paid. */
+  failingSince: z.string().nullable().default(null),
+  /** The newest subscription event applied (unix seconds), so an older one delivered late is ignored. */
+  eventAt: z.number().default(0),
+  updatedAt: isoDate.default('')
+});
+export type PlanBilling = z.infer<typeof PlanBilling>;
+
+/** A coupon Makana staff can put on a subscription (`hqCoupons/{id}`); the id is also Stripe's coupon id. */
+export const PlanCoupon = z.object({
+  id: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,40}$/, 'Use 2 to 40 letters, numbers, dashes or underscores'),
+  name: text(80).min(1),
+  percentOff: z.number().min(1).max(100),
+  /** How many monthly invoices it takes money off; 0 is forever. */
+  months: z.number().int().min(0).max(36),
+  active: z.boolean().default(true),
+  createdAt: isoDate.default('')
+});
+export type PlanCoupon = z.infer<typeof PlanCoupon>;

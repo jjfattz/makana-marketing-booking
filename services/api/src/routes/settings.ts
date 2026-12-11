@@ -22,7 +22,8 @@ import {
   type Webhook
 } from '@makana/core';
 import type { Platform } from '@makana/platform';
-import { P, body, badRequest, forbidden, need, notFound, withAccount, type Env } from '../lib.ts';
+import { HttpError, P, body, badRequest, forbidden, need, notFound, withAccount, type Env } from '../lib.ts';
+import { billingOf, billingView, changePlan, payOpen, saveCard, startPlan } from '../billing.ts';
 import { audit, fill, settingsOf, templateVars, todayFor } from '../booking.ts';
 import { attempt, health, type Delivery } from '../webhooks.ts';
 import { applyConnected, feeRules, onboardingLink, plansOf } from '../connect.ts';
@@ -272,33 +273,27 @@ export function settingsRoutes(p: Platform) {
     return c.json({ status });
   });
 
-  /* ---------- plan and billing ---------- */
+  /* ---------- the Makana plan: Stripe Billing on Makana's account (billing.ts) ---------- */
 
   r.get('/billing', need('payments'), async (c) => {
     const acct = c.get('account');
-    const today = todayFor(acct);
-    const month = today.slice(0, 7);
-    const [plans, sites, members, usage] = await Promise.all([plansOf(p), p.db.list<Site>(P.sites(acct.id)), p.db.list<Member>(P.members(acct.id)), p.db.get<{ texts: number }>(P.usage(acct.id, month))]);
+    const month = todayFor(acct).slice(0, 7);
+    const [plans, sites, members, usage, view] = await Promise.all([plansOf(p), p.db.list<Site>(P.sites(acct.id)), p.db.list<Member>(P.members(acct.id)), p.db.get<{ texts: number }>(P.usage(acct.id, month)), billingView(p, acct.id)]);
     const plan = plans.find((x) => x.id === acct.plan) ?? plans[0];
-    const texts = usage?.texts ?? 0;
-    // One invoice per whole month since the account opened.
-    const invoices: { id: string; period: string; amount: number; status: string }[] = [];
-    const start = acct.createdAt.slice(0, 7);
-    let [y, m] = month.split('-').map(Number);
-    for (let i = 0; i < 12; i++) {
-      m--;
-      if (m === 0) {
-        m = 12;
-        y--;
-      }
-      const key = `${y}-${String(m).padStart(2, '0')}`;
-      if (key < start) break;
-      invoices.push({ id: `MK-INV-${acct.handle.slice(0, 3).toUpperCase()}-${y}${String(m).padStart(2, '0')}`, period: `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1]} ${y}`, amount: plan.monthly, status: 'Paid' });
-    }
-    return c.json({ plan, plans, usage: { sites: sites.length, seats: members.length, texts, textLimit: plan.id === 'starter' ? 0 : plan.id === 'growth' ? 2500 : 10000 }, invoices });
+    return c.json({
+      plan,
+      plans,
+      usage: { sites: sites.length, seats: members.length, texts: usage?.texts ?? 0, textLimit: plan.id === 'starter' ? 0 : plan.id === 'growth' ? 2500 : 10000 },
+      ...view,
+      // The card field: Stripe Elements with Makana's own key in production, test card fields locally.
+      payments: { kind: p.billing.kind, publishableKey: p.billing.kind === 'stripe' ? (process.env.STRIPE_PUBLISHABLE_KEY ?? '') : '' }
+    });
   });
+  const ownerOnly = (c: { get: (k: 'role') => string }) => {
+    if (c.get('role') !== 'owner') throw forbidden('Only the owner manages the Makana plan');
+  };
   r.post('/plan', need('payments', 'full'), async (c) => {
-    if (c.get('role') !== 'owner') throw forbidden('Only the owner changes the plan');
+    ownerOnly(c);
     const acct = c.get('account');
     const b = await body(c, z.object({ plan: z.string() }));
     const plans = await plansOf(p);
@@ -307,9 +302,37 @@ export function settingsRoutes(p: Platform) {
     const sites = await p.db.list<Site>(P.sites(acct.id));
     const members = await p.db.list<Member>(P.members(acct.id));
     if (sites.length > plan.sites || members.length > plan.seats) throw badRequest(`You’re over the ${plan.name} limits: ${sites.length} websites (limit ${plan.sites}) and ${members.length} team seats (limit ${plan.seats}).`);
-    await p.db.update(P.account(acct.id), { plan: plan.id, updatedAt: nowIso() });
-    await audit(p, acct.id, who(c), `Changed plan to ${plan.name} · ${money(plan.monthly)} a month`);
-    return c.json({ ok: true });
+    const was = (await billingOf(p, acct.id)).pending;
+    const r = await changePlan(p, acct, plan.id);
+    const what =
+      plan.id === acct.plan ? (was ? `Kept the ${plan.name} plan · cancelled the switch to ${plans.find((x) => x.id === was.plan)?.name ?? was.plan}` : '') : r.effective === 'now' ? `Changed plan to ${plan.name} · ${money(plan.monthly)} a month` : `Scheduled plan change to ${plan.name} on ${r.effective.slice(0, 10)} · ${money(plan.monthly)} a month`;
+    if (what) await audit(p, acct.id, who(c), what);
+    return c.json({ ok: true, effective: r.effective });
+  });
+  /** Saves the card for the Makana plan; a paused plan starts again and overdue invoices are paid. */
+  r.post('/billing/card', need('payments', 'full'), async (c) => {
+    ownerOnly(c);
+    const acct = c.get('account');
+    const b = await body(c, z.object({ card: z.object({ number: z.string().max(30), exp: z.string().max(10), cvc: z.string().max(6), zip: z.string().max(12).optional() }).optional(), paymentMethod: z.string().max(100).optional(), setupIntent: z.string().max(100).optional() }));
+    if (b.card && p.billing.kind !== 'fake') throw badRequest('Card details must come from Stripe’s secure card field.');
+    const r = await saveCard(p, acct, b);
+    await audit(p, acct.id, who(c), `Updated the card for the Makana plan · ${r.billing.card?.brand ?? 'card'} ••${r.billing.card?.last4 ?? ''}`);
+    return c.json({ error: r.error, status: r.billing.status });
+  });
+  /** "Pay now" on an unpaid invoice: tries the card on file. */
+  r.post('/billing/pay', need('payments', 'full'), async (c) => {
+    ownerOnly(c);
+    const r = await payOpen(p, c.get('account').id);
+    if (r.error) throw new HttpError(402, r.error);
+    return c.json({ paid: r.paid, status: r.billing.status });
+  });
+  /** Starts a subscription when there is none (the first one failed to start, or it ended). */
+  r.post('/billing/start', need('payments', 'full'), async (c) => {
+    ownerOnly(c);
+    const acct = c.get('account');
+    const b = await startPlan(p, acct);
+    await audit(p, acct.id, who(c), `Started the Makana plan${b.status === 'trialing' ? ' · free trial' : ''}`);
+    return c.json({ status: b.status });
   });
   r.post('/close-request', need('account', 'full'), async (c) => {
     if (c.get('role') !== 'owner') throw forbidden('Only the owner can close the account');

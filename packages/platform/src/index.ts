@@ -3,6 +3,7 @@ import { LocalBlobStore, GcsBlobStore, type BlobStore } from './blob.ts';
 import { DevTokens, FirebaseTokens, type TokenIssuer, type TokenVerifier } from './tokens.ts';
 import { ConsoleMailer, SendGridMailer, type Mailer } from './mail.ts';
 import { ConsoleSms, FakePayments, PaymentError, StripePayments, TwilioSms, type Payments, type Sms } from './payments.ts';
+import { FakeBilling, StripeBilling, missingBilling, type Billing } from './billing.ts';
 import { GoogleCertificates, LocalCertificates, LocalDns, SystemDns, missingCertificates, type Certificates, type DnsResolver } from './domains.ts';
 
 export * from './db.ts';
@@ -10,6 +11,7 @@ export * from './blob.ts';
 export * from './tokens.ts';
 export * from './mail.ts';
 export * from './payments.ts';
+export * from './billing.ts';
 export * from './domains.ts';
 
 export interface Config {
@@ -45,6 +47,8 @@ export interface Platform {
   mailer: Mailer;
   sms: Sms;
   payments: Payments;
+  /** Makana's own plan subscriptions (Stripe Billing on the platform account). */
+  billing: Billing;
   /** DNS lookups for custom domains. */
   dns: DnsResolver;
   /** Google-managed certificates for custom domains (Certificate Manager). */
@@ -108,6 +112,7 @@ export async function platformFromEnv(): Promise<Platform> {
       payments: process.env.STRIPE_SECRET_KEY
         ? new StripePayments(process.env.STRIPE_SECRET_KEY, (process.env.STRIPE_WEBHOOK_SECRET ?? '').split(',').map((x) => x.trim()).filter(Boolean))
         : missingPayments(),
+      billing: process.env.STRIPE_SECRET_KEY ? new StripeBilling(process.env.STRIPE_SECRET_KEY) : missingBilling(),
       dns: new SystemDns(),
       certs: process.env.CERT_MAP ? new GoogleCertificates(env('GOOGLE_CLOUD_PROJECT'), env('CERT_MAP')) : missingCertificates()
     };
@@ -138,6 +143,7 @@ export async function platformFromEnv(): Promise<Platform> {
     mailer: new ConsoleMailer(),
     sms: new ConsoleSms(),
     payments: new FakePayments(),
+    billing: new FakeBilling(db),
     // DEV_DNS=system looks up real DNS; otherwise answers come from devDns/<name> (see POST /dev/dns in scripts/dev.ts).
     dns: process.env.DEV_DNS === 'system' ? new SystemDns() : new LocalDns(db),
     certs: new LocalCertificates(db)
@@ -164,7 +170,7 @@ export function clientIp(xff: string | undefined, hops = Number(process.env.TRUS
 }
 
 /** A fresh in-memory platform for tests. */
-export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; sms: ConsoleSms; payments: FakePayments; dns: LocalDns; certs: LocalCertificates } {
+export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; sms: ConsoleSms; payments: FakePayments; billing: FakeBilling; dns: LocalDns; certs: LocalCertificates } {
   const tokens = new DevTokens('test-secret-test-secret');
   const db = new MemoryStore();
   return {
@@ -177,6 +183,7 @@ export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; s
     mailer: new ConsoleMailer(true),
     sms: new ConsoleSms(true),
     payments: new FakePayments(),
+    billing: new FakeBilling(db),
     dns: new LocalDns(db),
     certs: new LocalCertificates(db, 0)
   };
