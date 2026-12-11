@@ -244,6 +244,13 @@ export interface Site {
   categoryPrefix: string;
   url: string;
 }
+/** GET /sites: each site with what its card on the Websites list shows (#16). */
+export interface SiteCard extends Site {
+  /** The main theme's look (packages/themes/src/preview.ts): menu band, buttons, and the hero's image or placeholder art. */
+  preview: { brand: string; accent: string; scene: string; image: string | null };
+  /** Pages in the live build; null when the site isn't published. */
+  pages: number | null;
+}
 export interface Page {
   id: string;
   title: string;
@@ -310,6 +317,8 @@ export interface Deploy {
   status: 'building' | 'live' | 'failed' | 'superseded';
   files: number;
   bytes: number;
+  /** Pages in the build; missing on deploys made before #16. */
+  pages?: number;
   error?: string;
   by: string;
   createdAt: string;

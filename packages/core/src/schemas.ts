@@ -332,6 +332,8 @@ export const Deploy = z.object({
   status: z.enum(['building', 'live', 'failed', 'superseded']),
   files: z.number().int().default(0),
   bytes: z.number().int().default(0),
+  /** Pages in the build (home, tours, categories, the site's own pages); missing on deploys made before #16. */
+  pages: z.number().int().optional(),
   error: z.string().optional(),
   by: z.string(),
   createdAt: isoDate

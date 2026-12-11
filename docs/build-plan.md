@@ -25,13 +25,13 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (105 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (106 tests).
 
 | Area | State |
 |---|---|
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
-| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). Needs a fresh side-by-side check against the mockup |
+| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. The site page's tabs still need a side-by-side check (#18 to #21) |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
 | Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
@@ -59,7 +59,7 @@ the PR that finishes it. The list below came from comparing every dashboard page
 For each dashboard page: screenshot it next to the mockup (below), port the mockup's markup, seed whatever data makes
 it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
-**Already matching the mockup** (only data differences): Overview, Point of sale, Orders, the order page, Bookings,
+**Already matching the mockup** (only data differences): Overview, the Websites list, Point of sale, Orders, the order page, Bookings,
 Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests, Accounts, Domains & services, Support, Plans & fees and Audit log, and Settings and the tour
 editor (checked earlier).
 
@@ -72,8 +72,8 @@ editor (checked earlier).
    Stripe onboarding link" button (#10).
 5. ~~Custom domains~~ Done (#7), with the bare `makana.marketing` redirect and reserved handles. Before launch: try
    one real domain against Certificate Manager on the first deploy (see "Custom domains" in `infra/README.md`).
-6. ~~Count website visits~~ Done (#8). The Overview tab (#18) and the site cards (#16) can use `/sites/:s/traffic` and
-   `/sites/traffic`.
+6. ~~Count website visits~~ Done (#8). The site cards (#16) use `/sites/traffic`; the Overview tab (#18) can use
+   `/sites/:s/traffic`.
 7. ~~Makana plan billing~~ Done (#9): Stripe Billing for subscriptions, Stripe Connect for the booking fee (the
    owner's decision, 2026-12-11). Before launch: set up Billing in Stripe as in "Stripe" in `infra/README.md` and
    run a subscription through a test clock. HQ's Accounts drawer changes plans and coupons (#10); the overview shows MRR and trials (#11); Plans & fees edits plans, fee rules and coupons (#14).
@@ -90,7 +90,7 @@ editor (checked earlier).
     more than its plan allows; the text allowance is hard-coded by plan id. #43
 
 ### Websites
-12. Websites list: the mockup's preview cards. #16
+12. ~~Websites list: the mockup's preview cards~~ Done (#16).
 13. Google Analytics 4 and Meta pixel. #17
 14. Website page Overview tab: stats, health, top pages. #18
 15. Website page Embeds tab: script, components, allowed sites. #19
@@ -267,6 +267,19 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   `stats/{day}` = `{ day, visits, pages: { path: n } }`, at most 200 paths a day, the rest in `(other)`. Pages
   published before paths were sent still count for the site. A page's booking rate counts the website orders whose
   `landing` (the page the guest booked on) is that page; revenue is hidden from roles that can't see orders.
+- **Website cards** (#16; `card` in `services/api/src/routes/sites.ts`, `themePreview` in
+  `packages/themes/src/preview.ts`). `GET /sites` adds `preview` (`brand`, `accent`, `scene`, `image`) and `pages` to
+  each site. The preview is read from the **main theme as it is now**, not the live build, so an editor save shows on
+  the card at once. Brand is the background of the first dark colour scheme (Harbor's "Brand"), or the first scheme's
+  link colour; accent is the first scheme's button colour; the hero is the first home-page section with an image
+  picker or a `placeholder` setting (its image if one is chosen, else its placeholder art). These rules work for any
+  theme without new theme settings; a broken file falls back to Harbor's look. `pages` is the number of pages in the
+  live build, stored on the deploy at publish (`deploy.pages`); builds from before #16 are counted from their
+  `_makana/site.json`. An unpublished site shows "Setting up" and "Not published yet" with no page count, rather than
+  guessing what a build would contain. The address on the card is the custom domain once one is connected (primary
+  first, then the apex), with the domain's SSL / DNS pill from `sslPill` while it isn't active; otherwise the free
+  address. The seed gives Whale Season and Kona Night Dives their own colours and hero art (`setLook` in
+  `scripts/seed.ts`) through the theme editor's API, matching the mockup.
 - **Makana plan billing** (`services/api/src/billing.ts`; adapter `packages/platform/src/billing.ts`). Plan
   subscriptions are Stripe Billing on Makana's platform account, separate from Connect (the per-booking fee). Each
   account is a Stripe customer (`stripeCustomers/{cus}` maps it back) with one subscription; products are

@@ -1,71 +1,130 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { placeholderSvg } from '@makana/themes/placeholders';
 import { Crumbs, useAccount } from '../App.tsx';
-import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteDomain, type SiteVisits, type Theme } from '../api.ts';
+import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type SiteCard, type SiteDomain, type SiteVisits, type Theme } from '../api.ts';
 import { Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, IconBtn, Link, Loading, Modal, PageHead, Pill, PopMenu, Seg, Tabs, ago, bytes, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
 import { ToggleRow, copyText, num, pct } from '../kit.tsx';
 
 /* ---------- list ---------- */
 
+/**
+ * The mockup's site cards (R.websites in mockup/assets/pages-sites.js, #16): a browser-frame preview in the main
+ * theme's colours with its hero art, then name, Live / Setting up, the address with its SSL state, and the numbers.
+ * Visits and booking rate are the last 30 days from the sites' beacons (#8, GET /sites/traffic); pages are counted in
+ * the live build; the preview comes from GET /sites (packages/themes/src/preview.ts).
+ */
 export function Websites() {
   const { acct, base, can } = useAccount();
   const { go, path } = useRoute();
   const a = acct.account.id;
-  const sites = useLoad((s) => get<Site[]>(`/accounts/${a}/sites`, s), [a]);
+  const sites = useLoad((s) => get<SiteCard[]>(`/accounts/${a}/sites`, s), [a]);
   const traffic = useLoad((s) => get<SiteVisits[]>(`/accounts/${a}/sites/traffic`, s), [a]);
-  const visitsOf = (id: string) => traffic.data?.find((x) => x.id === id);
   const [creating, setCreating] = useState(path.includes('new=1'));
+  const full = can('websites', 'full');
   return (
     <>
       <Crumbs items={[[null, 'Websites']]} />
-      <PageHead title="Websites" sub="Booking websites for your tours, hosted by Makana. Design them with themes, then publish.">
-        {can('websites', 'full') && <Btn kind="primary" icon="plus" onClick={() => setCreating(true)}>New website</Btn>}
+      <PageHead title="Websites" sub="Fast static sites hosted by Makana, built from your tours and categories. Connect your own domain and we handle DNS checks, SSL and the CDN.">
+        {full && <Btn kind="primary" icon="plus" onClick={() => setCreating(true)}>Add website</Btn>}
       </PageHead>
       {sites.error && <ErrorBox error={sites.error} retry={sites.reload} />}
       {!sites.data && !sites.error && <Loading />}
-      {sites.data && (
-        <Card flush>
-          {sites.data.length ? (
-            <div className="tw">
-              <table className="tbl stk">
-                <thead>
-                  <tr>
-                    <th>Website</th>
-                    <th>Status</th>
-                    <th className="r">Visits · 30 d</th>
-                    <th className="r">Booking rate</th>
-                    <th className="r">Last published</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sites.data.map((s) => (
-                    <tr key={s.id} className="link" onClick={() => go(`${base}/websites/${s.id}`)}>
-                      <td className="lead">
-                        <div className="who-cell">
-                          <span className="ico-tile"><Icon n="globe" /></span>
-                          <span>
-                            <b>{s.name}</b>
-                            <span>{s.url.replace(/^https?:\/\//, '')}</span>
-                          </span>
-                        </div>
-                      </td>
-                      <td data-l="Status">{s.liveVersion != null ? <Pill tone="ok">Live · version {s.liveVersion}</Pill> : <Pill tone="mute">Not published</Pill>}</td>
-                      <td data-l="Visits · 30 d" className="r">{visitsOf(s.id)?.visits ? num(visitsOf(s.id)!.visits) : <span className="muted">{traffic.data ? 'No traffic yet' : '—'}</span>}</td>
-                      <td data-l="Booking rate" className="r">{visitsOf(s.id)?.visits ? pct(visitsOf(s.id)!.rate) : <span className="muted">—</span>}</td>
-                      <td data-l="Last published" className="r muted">{s.publishedAt ? ago(s.publishedAt) : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty icon="globe" title="No websites yet" action={can('websites', 'full') && <Btn kind="primary" icon="plus" onClick={() => setCreating(true)}>New website</Btn>}>
-              Each website starts with the Harbor theme, your tours and the pages most tour sites need.
-            </Empty>
+      {sites.data && (sites.data.length || full) ? (
+        <div className="site-grid">
+          {sites.data.map((s) => (
+            <SiteCardView key={s.id} site={s} to={`${base}/websites/${s.id}`} visits={traffic.data ? (traffic.data.find((x) => x.id === s.id) ?? null) : undefined} />
+          ))}
+          {full && (
+            <button type="button" className="card" onClick={() => setCreating(true)} style={{ display: 'grid', placeContent: 'center', justifyItems: 'center', gap: 8, minHeight: 300, borderStyle: 'dashed', color: 'var(--muted)', background: 'transparent' }}>
+              <Icon n="plus" cls="lg" />
+              <b style={{ color: 'var(--ink)' }}>Add a website</b>
+              <span style={{ fontSize: 13, maxWidth: '30ch' }}>Launch a landing page for one tour, a brand, or another island</span>
+            </button>
           )}
-        </Card>
+        </div>
+      ) : (
+        sites.data && (
+          <Card>
+            <Empty icon="globe" title="No websites yet">
+              Websites are booking sites for your tours, hosted by Makana. Ask an admin to add one.
+            </Empty>
+          </Card>
+        )
       )}
       {creating && <NewSite onClose={() => setCreating(false)} onCreated={(s) => go(`${base}/websites/${s.id}`)} />}
     </>
+  );
+}
+
+/** The address a card shows: the custom domain once one is connected (live or still being set up), else the free address. */
+const cardHost = (s: Site) => {
+  const custom = s.domains.filter((d) => !d.managed);
+  const d = custom.find((x) => x.primary) ?? custom.find((x) => !x.host.startsWith('www.')) ?? custom[0] ?? s.domains.find((x) => x.managed);
+  return d?.host ?? s.url.replace(/^https?:\/\//, '');
+};
+
+/** visits: undefined while the numbers load, null when the site has none. */
+function SiteCardView({ site: s, to, visits }: { site: SiteCard; to: string; visits: SiteVisits | null | undefined }) {
+  const host = cardHost(s);
+  const ssl = sslPill(s);
+  const sslOk = !ssl || ssl[1] === 'ok';
+  const live = s.liveVersion != null;
+  return (
+    <Link cls="card" to={to} style={{ display: 'grid', overflow: 'hidden' }}>
+      <div style={{ padding: '14px 14px 0' }}>
+        <MiniSite preview={s.preview} host={host} />
+      </div>
+      <div className="card-b stack sm">
+        <div className="row between">
+          <h3>{s.name}</h3>
+          {live ? <Pill tone="ok">Live</Pill> : <Pill tone="warn">Setting up</Pill>}
+        </div>
+        <div className="row tight" style={{ fontSize: 13 }}>
+          <span className="nowrap">
+            <Icon n={sslOk ? 'lock' : 'alert'} cls="sm" /> {host}
+          </span>
+          {!sslOk && <Pill tone={ssl![1]}>{ssl![0]}</Pill>}
+        </div>
+        <div className="row" style={{ fontSize: 12.5, color: 'var(--muted)', gap: '6px 14px' }}>
+          {s.pages != null && <span>{s.pages === 1 ? '1 page' : `${num(s.pages)} pages`}</span>}
+          {visits !== undefined && <span>{visits?.visits ? `${num(visits.visits)} visits · 30 d` : 'No traffic yet'}</span>}
+          {visits?.visits ? <span>{pct(visits.rate)} book</span> : null}
+          <span>{live ? `v${s.liveVersion} · ${ago(s.publishedAt)}` : 'Not published yet'}</span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+/** The mockup's little browser window: the theme's menu band and buttons over the home page's hero image or art. */
+function MiniSite({ preview, host }: { preview: SiteCard['preview']; host: string }) {
+  const art = useMemo(() => (preview.image ? '' : placeholderSvg(preview.scene, 'scene')), [preview.image, preview.scene]);
+  return (
+    <div className="browser">
+      <div className="bar">
+        <i />
+        <i />
+        <i />
+        <span>{host}</span>
+      </div>
+      <div className="mini-site" style={{ '--sb': preview.brand, '--sa': preview.accent } as CSSProperties}>
+        <div className="mn">
+          <i />
+          <i />
+          <i />
+          <i />
+          <b />
+        </div>
+        <div className="hero">
+          {preview.image ? <img className="scene" src={preview.image} alt="" loading="lazy" /> : <span style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: art }} />}
+          <div className="cap">
+            <i />
+            <i />
+            <b />
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -78,7 +137,7 @@ function NewSite({ onClose, onCreated }: { onClose: () => void; onCreated: (s: S
   const [busy, setBusy] = useState(false);
   return (
     <Modal
-      title="New website"
+      title="Add a website"
       onClose={onClose}
       foot={
         <>

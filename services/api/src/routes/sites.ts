@@ -2,7 +2,7 @@
 import { Hono, type Context } from 'hono';
 import { DomainInput, addDays, can, dayIn, type Order, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
 import type { Platform } from '@makana/platform';
-import { presetTemplate, PAGE_PRESETS } from '@makana/themes';
+import { presetTemplate, PAGE_PRESETS, PREVIEW_DEFAULTS, themePreview } from '@makana/themes';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
 import { createSite, publishSite, repointMenu, siteTours, siteUrl } from '../sites.ts';
 import { checkDomain, connectDomain, makePrimary, recordsText, removeDomain, syncHosts } from '../domains.ts';
@@ -20,9 +20,32 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
   };
   const view = (s: Site) => ({ ...s, url: siteUrl(s, p) });
 
+  /**
+   * What the Websites cards show besides the site itself (#16): the main theme's colours and hero art
+   * (`themePreview`), and the number of pages in the live build. Builds made before deploys recorded `pages` are
+   * counted from the build's `_makana/site.json`. A theme that can't be read falls back to Harbor's look.
+   */
+  const card = async (a: string, s: Site) => {
+    const [theme, live] = await Promise.all([
+      s.mainThemeId ? p.db.get<Theme>(P.theme(a, s.id, s.mainThemeId)) : null,
+      s.liveVersion != null ? p.db.get<Deploy>(P.deploy(a, s.id, `v${s.liveVersion}`)) : null
+    ]);
+    const preview = theme ? await store.load(a, theme).then(({ files }) => themePreview(files), () => PREVIEW_DEFAULTS) : PREVIEW_DEFAULTS;
+    let pages: number | null = live?.pages ?? null;
+    if (pages == null && s.liveVersion != null) {
+      const built = await p.sites.get(`${s.id}/v${s.liveVersion}/_makana/site.json`).catch(() => null);
+      try {
+        pages = built ? (JSON.parse(built.toString('utf8')).pages as string[]).length : null;
+      } catch {
+        pages = null;
+      }
+    }
+    return { ...view(s), preview, pages };
+  };
   r.get('/sites', need('websites'), async (c) => {
-    const list = await p.db.list<Site>(P.sites(c.get('account').id));
-    return c.json(list.map(view));
+    const a = c.get('account').id;
+    const list = await p.db.list<Site>(P.sites(a));
+    return c.json(await Promise.all(list.map((s) => card(a, s))));
   });
   /** Visits, orders and booking rate (see visits.ts), for every site or one site with its days and top pages. */
   const traffic = async (c: Context<Env>, only?: string) => {

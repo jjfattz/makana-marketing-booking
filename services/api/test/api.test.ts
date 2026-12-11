@@ -262,6 +262,11 @@ test('publish builds the site and the edge serves it by host', async () => {
   assert.equal(d.status, 200, JSON.stringify(d.json).slice(0, 500));
   assert.equal(d.json.status, 'live');
   assert.equal(d.json.version, 1);
+  assert.ok(d.json.pages > 5, 'the deploy counts its pages');
+  // The Websites cards: the theme's look and the live build's page count.
+  const card = (await call('GET', `/v1/accounts/${accountId}/sites`, ownerToken)).json.find((x: any) => x.id === siteId);
+  assert.deepEqual(card.preview, { brand: '#0f3b4c', accent: '#ff7a59', scene: 'sunset', image: null });
+  assert.equal(card.pages, d.json.pages);
   const host = 'kai-ocean-adventures.localhost:8787';
   const get = (path: string) => edge.request(`http://${host}${path}`, { headers: { host } });
   const home = await get('/');

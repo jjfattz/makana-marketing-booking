@@ -172,7 +172,7 @@ export async function publishSite(p: Platform, store: ThemeStore, account: Accou
     };
     await Promise.all(Array.from({ length: 16 }, worker));
 
-    const live: Deploy = { ...deploy, status: 'live', files: built.files.length, bytes };
+    const live: Deploy = { ...deploy, status: 'live', files: built.files.length, bytes, pages: built.pages.length };
     const prevLive = site.liveVersion;
     await p.db.transaction(async (tx) => {
       const s = await tx.get<Site>(P.site(account.id, site.id));
