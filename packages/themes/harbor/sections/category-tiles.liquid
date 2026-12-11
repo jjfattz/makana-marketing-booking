@@ -1,0 +1,142 @@
+{%- if section.settings.categories.size > 0 -%}
+  {%- assign list = section.settings.categories -%}
+{%- else -%}
+  {%- assign list = categories -%}
+{%- endif -%}
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width">
+    {% render 'section-head', heading: section.settings.heading %}
+    <div class="grid grid--tiles" style="--cols: {{ section.settings.columns }}">
+      {%- for cat in list limit: section.settings.limit -%}
+        {%- assign tile_image = cat.image | default: cat.tours.first.featured_image -%}
+        <a class="tile{% if section.settings.style == 'below' %} tile--below{% endif %}" href="{{ cat.url }}">
+          <span class="tile__media media">{% render 'image', image: tile_image, placeholder: 'island', sizes: '(min-width: 990px) 33vw, 50vw' %}</span>
+          <span class="tile__title">{{ cat.name | escape }}</span>
+        </a>
+      {%- endfor -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Category tiles",
+  "category": "Tours",
+  "icon": "layers",
+  "description": "Photo tiles that link to categories",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Find your kind of day"
+    },
+    {
+      "type": "category_list",
+      "id": "categories",
+      "label": "Categories",
+      "info": "Leave empty to show all published categories"
+    },
+    {
+      "type": "range",
+      "id": "limit",
+      "label": "Number of categories",
+      "min": 2,
+      "max": 12,
+      "step": 1,
+      "default": 6
+    },
+    {
+      "type": "select",
+      "id": "columns",
+      "label": "Columns on desktop",
+      "options": [
+        {
+          "value": "2",
+          "label": "2"
+        },
+        {
+          "value": "3",
+          "label": "3"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        }
+      ],
+      "default": "3"
+    },
+    {
+      "type": "select",
+      "id": "style",
+      "label": "Tile style",
+      "options": [
+        {
+          "value": "overlay",
+          "label": "Text on photo"
+        },
+        {
+          "value": "below",
+          "label": "Text below"
+        }
+      ],
+      "default": "overlay"
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "presets": [
+    {
+      "name": "Category tiles"
+    }
+  ]
+}
+{% endschema %}

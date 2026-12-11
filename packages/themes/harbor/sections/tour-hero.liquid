@@ -1,0 +1,129 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width tour-hero stack">
+    {%- if section.settings.heading != blank %}<h1 class="tour-hero__title">{{ section.settings.heading | escape }}</h1>{% endif -%}
+    {%- if section.settings.subtitle != blank %}<p class="tour-hero__subtitle">{{ section.settings.subtitle | escape }}</p>{% endif -%}
+    {%- if section.settings.show_meta and tour -%}
+      <div class="tour-hero__meta">
+        {%- if tour.rating %}<span class="strong">★ {{ tour.rating.score }} · {{ 'tours.reviews' | t: count: tour.rating.count }}</span>{% endif -%}
+        <span>{{ tour.duration }}</span>
+        <span>{{ 'tours.free_cancellation' | t }}</span>
+        {%- if tour.location.name != blank %}<span>{{ tour.location.name | escape }}</span>{% endif -%}
+      </div>
+    {%- endif -%}
+    {%- assign photos = tour.images -%}
+    <div class="tour-hero__photos{% if section.settings.layout == 'grid' %} tour-hero__photos--grid{% endif %}">
+      {%- if section.settings.layout == 'grid' -%}
+        {%- for i in (0..2) -%}
+          <div class="media">{% render 'image', image: photos[i], placeholder: 'island', loading: 'eager' %}</div>
+        {%- endfor -%}
+      {%- else -%}
+        <div class="media">{% render 'image', image: photos.first, placeholder: 'island', loading: 'eager' %}</div>
+      {%- endif -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Tour header",
+  "category": "Tour pages",
+  "icon": "image",
+  "description": "Tour name, rating and photos",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "{{ tour.name }}"
+    },
+    {
+      "type": "text",
+      "id": "subtitle",
+      "label": "Subtitle",
+      "default": "{{ tour.subtitle }}"
+    },
+    {
+      "type": "select",
+      "id": "layout",
+      "label": "Photos",
+      "options": [
+        {
+          "value": "single",
+          "label": "Single photo"
+        },
+        {
+          "value": "grid",
+          "label": "Photo grid"
+        }
+      ],
+      "default": "grid"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_meta",
+      "label": "Show rating, duration and location",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 28
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 8
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "enabled_on": {
+    "templates": [
+      "tour"
+    ]
+  },
+  "presets": [
+    {
+      "name": "Tour header"
+    }
+  ]
+}
+{% endschema %}

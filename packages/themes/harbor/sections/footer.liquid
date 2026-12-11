@@ -1,0 +1,119 @@
+{%- assign menu = section.settings.menu -%}
+<footer {% render 'section-attrs', section: section, extra_class: 'site-footer' %}>
+  <div class="page-width">
+    <div class="footer" style="--fc: {{ menu.links.size | default: 0 }}">
+      <div class="footer__brand stack">
+        {% render 'logo' %}
+        {%- if section.settings.about != blank %}<p>{{ section.settings.about | escape }}</p>{% endif -%}
+        {%- if section.settings.show_newsletter -%}
+          {%- form 'newsletter', class: 'inline-form inline-form--sm' -%}
+            <label class="visually-hidden" for="footer-email">{{ 'forms.email' | t }}</label>
+            <input id="footer-email" class="input" type="email" name="email" required placeholder="{{ 'forms.email' | t }}">
+            <button class="button button--sm" type="submit">Join</button>
+          {%- endform -%}
+        {%- endif -%}
+        {%- if section.settings.show_social -%}
+          <div class="social">
+            {%- if settings.social_instagram != blank %}<a href="{{ settings.social_instagram }}" aria-label="Instagram">{% render 'icon', name: 'instagram' %}</a>{% endif -%}
+            {%- if settings.social_facebook != blank %}<a href="{{ settings.social_facebook }}" aria-label="Facebook">{% render 'icon', name: 'facebook' %}</a>{% endif -%}
+            {%- if settings.social_tripadvisor != blank %}<a href="{{ settings.social_tripadvisor }}" aria-label="Tripadvisor">{% render 'icon', name: 'tripadvisor' %}</a>{% endif -%}
+            {%- if settings.social_youtube != blank %}<a href="{{ settings.social_youtube }}" aria-label="YouTube">{% render 'icon', name: 'youtube' %}</a>{% endif -%}
+          </div>
+        {%- endif -%}
+      </div>
+      {%- for link in menu.links -%}
+        <nav class="footer__col" aria-label="{{ link.title | escape }}">
+          <a class="footer__head" href="{{ link.url }}">{{ link.title | escape }}</a>
+          {%- for sub in link.links %}<a href="{{ sub.url }}">{{ sub.title | escape }}</a>{% endfor -%}
+        </nav>
+      {%- endfor -%}
+    </div>
+    <div class="footer__bar">
+      <span>© {{ 'now' | date: '%Y' }} {{ site.name | escape }}</span>
+      {%- if section.settings.show_powered %}<span>{{ powered_by_link }}</span>{% endif -%}
+    </div>
+  </div>
+</footer>
+
+{% schema %}
+{
+  "name": "Footer",
+  "tag": "div",
+  "category": "Footer",
+  "icon": "layout",
+  "description": "About text, menus and social links",
+  "settings": [
+    {
+      "type": "textarea",
+      "id": "about",
+      "label": "About text",
+      "default": "Small-group tours with local guides."
+    },
+    {
+      "type": "link_list",
+      "id": "menu",
+      "label": "Menu",
+      "default": "footer"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_newsletter",
+      "label": "Show newsletter signup",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "show_social",
+      "label": "Show social links",
+      "info": "Add links in theme settings › Social media",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "show_powered",
+      "label": "Show “Booking by Makana”",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "dark"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 44
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 24
+    }
+  ],
+  "enabled_on": {
+    "groups": [
+      "footer"
+    ]
+  },
+  "presets": [
+    {
+      "name": "Footer"
+    }
+  ]
+}
+{% endschema %}

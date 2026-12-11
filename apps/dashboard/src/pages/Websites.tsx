@@ -1,0 +1,920 @@
+import { useEffect, useRef, useState } from 'react';
+import { Crumbs, useAccount } from '../App.tsx';
+import { api, download, get, type CheckIssue, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type Theme } from '../api.ts';
+import { Btn, Callout, Card, Drawer, Empty, ErrorBox, Field, Icon, IconBtn, Link, Loading, Modal, PageHead, Pill, PopMenu, Seg, Tabs, ago, bytes, slugify, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
+
+/* ---------- list ---------- */
+
+export function Websites() {
+  const { acct, base, can } = useAccount();
+  const { go, path } = useRoute();
+  const a = acct.account.id;
+  const sites = useLoad((s) => get<Site[]>(`/accounts/${a}/sites`, s), [a]);
+  const [creating, setCreating] = useState(path.includes('new=1'));
+  return (
+    <>
+      <Crumbs items={[[null, 'Websites']]} />
+      <PageHead title="Websites" sub="Booking websites for your tours, hosted by Makana. Design them with themes, then publish.">
+        {can('websites', 'full') && <Btn kind="primary" icon="plus" onClick={() => setCreating(true)}>New website</Btn>}
+      </PageHead>
+      {sites.error && <ErrorBox error={sites.error} retry={sites.reload} />}
+      {!sites.data && !sites.error && <Loading />}
+      {sites.data && (
+        <Card flush>
+          {sites.data.length ? (
+            <div className="tw">
+              <table className="tbl stk">
+                <thead>
+                  <tr>
+                    <th>Website</th>
+                    <th>Status</th>
+                    <th className="r">Last published</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sites.data.map((s) => (
+                    <tr key={s.id} className="link" onClick={() => go(`${base}/websites/${s.id}`)}>
+                      <td className="lead">
+                        <div className="who-cell">
+                          <span className="ico-tile"><Icon n="globe" /></span>
+                          <span>
+                            <b>{s.name}</b>
+                            <span>{s.url.replace(/^https?:\/\//, '')}</span>
+                          </span>
+                        </div>
+                      </td>
+                      <td data-l="Status">{s.liveVersion != null ? <Pill tone="ok">Live · version {s.liveVersion}</Pill> : <Pill tone="mute">Not published</Pill>}</td>
+                      <td data-l="Last published" className="r muted">{s.publishedAt ? ago(s.publishedAt) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty icon="globe" title="No websites yet" action={can('websites', 'full') && <Btn kind="primary" icon="plus" onClick={() => setCreating(true)}>New website</Btn>}>
+              Each website starts with the Harbor theme, your tours and the pages most tour sites need.
+            </Empty>
+          )}
+        </Card>
+      )}
+      {creating && <NewSite onClose={() => setCreating(false)} onCreated={(s) => go(`${base}/websites/${s.id}`)} />}
+    </>
+  );
+}
+
+function NewSite({ onClose, onCreated }: { onClose: () => void; onCreated: (s: Site) => void }) {
+  const { acct } = useAccount();
+  const run = useAction();
+  const [name, setName] = useState(acct.account.name);
+  const [handle, setHandle] = useState(slugify(acct.account.name).slice(0, 40));
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal
+      title="New website"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn
+            kind="primary"
+            busy={busy}
+            disabled={!name.trim()}
+            onClick={async () => {
+              setBusy(true);
+              const s = await run(() => api<Site>('POST', `/accounts/${acct.account.id}/sites`, { name, handle: handle || undefined }), 'Website created');
+              setBusy(false);
+              if (s) onCreated(s);
+            }}
+          >
+            Create website
+          </Btn>
+        </>
+      }
+    >
+      <div className="stack">
+        <Field label="Name">
+          <input className="in" value={name} onChange={(e) => (setName(e.target.value), !touched && setHandle(slugify(e.target.value).slice(0, 40)))} />
+        </Field>
+        <Field label="Free address" hint="You can connect your own domain later.">
+          <div className="affix r">
+            <input className="in" value={handle} onChange={(e) => (setTouched(true), setHandle(slugify(e.target.value).slice(0, 40)))} />
+            <span>.makana.site</span>
+          </div>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- one site ---------- */
+
+type SiteTab = 'pages' | 'design' | 'menus' | 'domains' | 'publishing';
+
+export function SitePage({ siteId }: { siteId: string }) {
+  const { acct, base, can } = useAccount();
+  const { path, go } = useRoute();
+  const a = acct.account.id;
+  const site = useLoad((s) => get<Site>(`/accounts/${a}/sites/${siteId}`, s), [a, siteId]);
+  const tab = (new URLSearchParams(path.split('?')[1]).get('tab') as SiteTab) || 'pages';
+  const setTab = (t: SiteTab) => go(`${base}/websites/${siteId}?tab=${t}`, true);
+  if (site.error) return <ErrorBox error={site.error} retry={site.reload} />;
+  if (!site.data) return <Loading />;
+  const s = site.data;
+  return (
+    <>
+      <Crumbs items={[[`${base}/websites`, 'Websites'], [null, s.name]]} />
+      <PageHead
+        title={s.name}
+        sub={
+          <a className="a-link" href={s.url} target="_blank" rel="noreferrer">
+            {s.url.replace(/^https?:\/\//, '')} <Icon n="out" cls="sm" />
+          </a>
+        }
+      >
+        {s.liveVersion != null ? <Pill tone="ok">Live · version {s.liveVersion}</Pill> : <Pill tone="mute">Not published yet</Pill>}
+        {can('websites', 'full') && <PublishButton site={s} onDone={site.reload} />}
+      </PageHead>
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        options={[
+          ['pages', 'Pages & URLs'],
+          ['design', 'Design'],
+          ['menus', 'Menus'],
+          ['domains', 'Domains'],
+          ['publishing', 'Publishing']
+        ]}
+      />
+      <div style={{ marginTop: 16 }}>
+        {tab === 'pages' && <PagesTab site={s} />}
+        {tab === 'design' && <DesignTab site={s} onChange={site.reload} />}
+        {tab === 'menus' && <MenusTab site={s} />}
+        {tab === 'domains' && <DomainsTab site={s} />}
+        {tab === 'publishing' && <PublishingTab site={s} />}
+      </div>
+    </>
+  );
+}
+
+export function PublishButton({ site, onDone, label = 'Publish' }: { site: Site; onDone?: (d: Deploy) => void; label?: string }) {
+  const { acct } = useAccount();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [issues, setIssues] = useState<CheckIssue[] | null>(null);
+  const publish = async () => {
+    setBusy(true);
+    try {
+      const d = await api<Deploy>('POST', `/accounts/${acct.account.id}/sites/${site.id}/publish`);
+      toast(`Published version ${d.version}`, 'rocket');
+      onDone?.(d);
+    } catch (e) {
+      const det = (e as { details?: { issues?: CheckIssue[] } }).details;
+      if (det?.issues?.length) setIssues(det.issues);
+      else toast((e as Error).message, 'alert');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Btn kind="primary" icon="rocket" busy={busy} onClick={publish}>
+        {label}
+      </Btn>
+      {issues && <IssuesModal issues={issues} onClose={() => setIssues(null)} title="Fix these before publishing" />}
+    </>
+  );
+}
+
+export function IssuesModal({ issues, onClose, title }: { issues: CheckIssue[]; onClose: () => void; title: string }) {
+  return (
+    <Modal title={title} onClose={onClose} wide foot={<Btn onClick={onClose}>Close</Btn>}>
+      <IssueList issues={issues} />
+    </Modal>
+  );
+}
+export function IssueList({ issues, onOpen }: { issues: CheckIssue[]; onOpen?: (i: CheckIssue) => void }) {
+  if (!issues.length)
+    return (
+      <p className="row tight muted">
+        <Icon n="okc" cls="up" /> No problems found.
+      </p>
+    );
+  return (
+    <div className="stack sm">
+      {issues.map((i, n) => (
+        <button key={n} type="button" className={`prob ${i.severity === 'error' ? 'err' : i.severity === 'warning' ? 'warn' : 'info'}`} onClick={() => onOpen?.(i)} disabled={!onOpen}>
+          <Icon n={i.severity === 'error' ? 'xc' : i.severity === 'warning' ? 'alert' : 'info'} cls="sm" />
+          <span>
+            {i.message}
+            <code>
+              {i.file}
+              {i.line ? `:${i.line}` : ''}
+            </code>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ---------- pages & redirects ---------- */
+
+interface Preset {
+  id: string;
+  name: string;
+  description: string;
+}
+
+function PagesTab({ site }: { site: Site }) {
+  const { acct, base, can } = useAccount();
+  const { go } = useRoute();
+  const a = acct.account.id;
+  const pages = useLoad((s) => get<Page[]>(`/accounts/${a}/sites/${site.id}/pages`, s), [a, site.id]);
+  const redirects = useLoad((s) => get<Redirect[]>(`/accounts/${a}/sites/${site.id}/redirects`, s), [a, site.id]);
+  const [adding, setAdding] = useState(false);
+  const [edit, setEdit] = useState<Page | null>(null);
+  const full = can('websites', 'full');
+  const design = (pg: Page) => go(`${base}/websites/${site.id}/themes/${site.mainThemeId}/editor?page=${pg.id}`);
+  return (
+    <div className="stack">
+      <Card title="Pages" actions={full && <Btn size="sm" icon="plus" onClick={() => setAdding(true)}>Add page</Btn>} flush>
+        {pages.data ? (
+          <div className="tw">
+            <table className="tbl stk">
+              <thead>
+                <tr>
+                  <th>Page</th>
+                  <th>Template</th>
+                  <th>Status</th>
+                  <th className="r"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {pages.data.map((pg) => (
+                  <tr key={pg.id} className="link" onClick={() => setEdit(pg)}>
+                    <td className="lead">
+                      <b>
+                        {pg.title} {pg.system && <Icon n="lock" cls="sm muted" />}
+                      </b>
+                      <span className="sub">{pg.path}</span>
+                    </td>
+                    <td data-l="Template">
+                      <code className="muted">{pg.template}</code>
+                    </td>
+                    <td data-l="Status">{pg.status === 'published' ? <Pill tone="ok">Published</Pill> : <Pill tone="mute">Draft</Pill>}</td>
+                    <td className="r" onClick={(e) => e.stopPropagation()}>
+                      <Btn size="sm" icon="palette" onClick={() => design(pg)}>
+                        Design
+                      </Btn>
+                    </td>
+                  </tr>
+                ))}
+                <tr className="link" onClick={() => go(`${base}/websites/${site.id}/themes/${site.mainThemeId}/editor?template=tour`)}>
+                  <td className="lead">
+                    <b>Tour pages</b>
+                    <span className="sub">/{site.tourPrefix}/…</span>
+                  </td>
+                  <td data-l="Template"><code className="muted">tour</code></td>
+                  <td data-l="Status"><Pill tone="info">One per active tour</Pill></td>
+                  <td className="r"><Btn size="sm" icon="palette">Design</Btn></td>
+                </tr>
+                <tr className="link" onClick={() => go(`${base}/websites/${site.id}/themes/${site.mainThemeId}/editor?template=category`)}>
+                  <td className="lead">
+                    <b>Category pages</b>
+                    <span className="sub">/{site.categoryPrefix}/…</span>
+                  </td>
+                  <td data-l="Template"><code className="muted">category</code></td>
+                  <td data-l="Status"><Pill tone="info">One per category</Pill></td>
+                  <td className="r"><Btn size="sm" icon="palette">Design</Btn></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Loading />
+        )}
+      </Card>
+      <RedirectsCard site={site} list={redirects.data} reload={redirects.reload} />
+      {adding && (
+        <NewPage
+          site={site}
+          onClose={() => setAdding(false)}
+          onCreated={(pg, open) => {
+            setAdding(false);
+            pages.reload();
+            if (open) design(pg);
+          }}
+        />
+      )}
+      {edit && (
+        <PageDrawer
+          site={site}
+          page={edit}
+          onClose={() => setEdit(null)}
+          onDesign={() => design(edit)}
+          onSaved={() => {
+            setEdit(null);
+            pages.reload();
+            redirects.reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function NewPage({ site, onClose, onCreated }: { site: Site; onClose: () => void; onCreated: (p: Page, open: boolean) => void }) {
+  const { acct } = useAccount();
+  const run = useAction();
+  const presets = useLoad((s) => get<Preset[]>(`/accounts/${acct.account.id}/page-presets`, s), [acct.account.id]);
+  const [title, setTitle] = useState('');
+  const [path, setPath] = useState('');
+  const [touched, setTouched] = useState(false);
+  const [preset, setPreset] = useState('landing');
+  const [busy, setBusy] = useState(false);
+  const create = async (open: boolean) => {
+    setBusy(true);
+    const pg = await run(() => api<Page>('POST', `/accounts/${acct.account.id}/sites/${site.id}/pages`, { title, path: path || undefined, preset, status: 'draft' }), 'Page created');
+    setBusy(false);
+    if (pg) onCreated(pg, open);
+  };
+  return (
+    <Modal
+      wide
+      title="Add a page"
+      onClose={onClose}
+      foot={
+        <>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn busy={busy} disabled={!title.trim()} onClick={() => create(false)}>Create</Btn>
+          <Btn kind="primary" busy={busy} disabled={!title.trim()} onClick={() => create(true)}>Create and design</Btn>
+        </>
+      }
+    >
+      <div className="stack">
+        <div className="grid g2">
+          <Field label="Title">
+            <input className="in" value={title} autoFocus onChange={(e) => (setTitle(e.target.value), !touched && setPath(e.target.value ? `/${slugify(e.target.value)}` : ''))} placeholder="Private events" />
+          </Field>
+          <Field label="Address">
+            <input className="in" value={path} onChange={(e) => (setTouched(true), setPath(e.target.value))} placeholder="/private-events" />
+          </Field>
+        </div>
+        <Field label="Start from" hint="Every section can be changed, removed or added to afterwards. The page starts as a draft.">
+          <div className="ts-grid">
+            {presets.data?.map((p) => (
+              <button key={p.id} type="button" className={`lib-c ${preset === p.id ? 'on' : ''}`} onClick={() => setPreset(p.id)} style={preset === p.id ? { borderColor: 'var(--ink)', boxShadow: '0 0 0 1px var(--ink)' } : undefined}>
+                <b>{p.name}</b>
+                <span>{p.description}</span>
+              </button>
+            ))}
+          </div>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+function PageDrawer({ site, page, onClose, onSaved, onDesign }: { site: Site; page: Page; onClose: () => void; onSaved: () => void; onDesign: () => void }) {
+  const { acct, can } = useAccount();
+  const run = useAction();
+  const confirm = useConfirm();
+  const [d, setD] = useState({ title: page.title, path: page.path, status: page.status, seo: page.seo });
+  const [busy, setBusy] = useState(false);
+  const ro = !can('websites', 'full');
+  const url = `/accounts/${acct.account.id}/sites/${site.id}/pages/${page.id}`;
+  return (
+    <Drawer
+      title={page.title}
+      onClose={onClose}
+      foot={
+        <>
+          {!page.system && !ro && (
+            <Btn
+              kind="ghost danger"
+              icon="trash"
+              onClick={async () => {
+                if (!(await confirm({ title: `Delete ${page.title}?`, body: 'The page comes off your website the next time you publish. Its template stays in the theme.', ok: 'Delete page', danger: true }))) return;
+                if (await run(() => api('DELETE', url), 'Page deleted')) onSaved();
+              }}
+            >
+              Delete
+            </Btn>
+          )}
+          <span className="spacer" />
+          <Btn icon="palette" onClick={onDesign}>Design</Btn>
+          {!ro && (
+            <Btn
+              kind="primary"
+              busy={busy}
+              onClick={async () => {
+                setBusy(true);
+                const ok = await run(() => api('PATCH', url, d), 'Page saved');
+                setBusy(false);
+                if (ok) onSaved();
+              }}
+            >
+              Save
+            </Btn>
+          )}
+        </>
+      }
+    >
+      <fieldset disabled={ro} className="stack" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        {page.system && <Callout icon="lock">This page is part of every site. You can change its title, design and SEO, but not its address.</Callout>}
+        <Field label="Title">
+          <input className="in" value={d.title} onChange={(e) => setD({ ...d, title: e.target.value })} />
+        </Field>
+        <Field label="Address" hint={d.path !== page.path ? `Saving adds a redirect from ${page.path}.` : undefined}>
+          <input className="in" value={d.path} readOnly={page.system} onChange={(e) => setD({ ...d, path: e.target.value })} />
+        </Field>
+        {!page.system && (
+          <Field label="Visibility">
+            <Seg value={d.status} onChange={(v) => setD({ ...d, status: v })} options={[['published', 'Published'], ['draft', 'Draft']]} cls="ed-seg" />
+          </Field>
+        )}
+        <Field label="Template">
+          <code>templates/{page.template}.json</code>
+        </Field>
+        <Field label="SEO title">
+          <input className="in" value={d.seo.title} placeholder={`${d.title} | ${site.name}`} onChange={(e) => setD({ ...d, seo: { ...d.seo, title: e.target.value } })} />
+        </Field>
+        <Field label="Meta description">
+          <textarea className="ta" value={d.seo.description} onChange={(e) => setD({ ...d, seo: { ...d.seo, description: e.target.value } })} style={{ minHeight: 70 }} />
+        </Field>
+        <label className="row tight" style={{ fontWeight: 500, cursor: 'pointer' }}>
+          <input type="checkbox" className="cb" checked={d.seo.noindex} onChange={(e) => setD({ ...d, seo: { ...d.seo, noindex: e.target.checked } })} />
+          Hide from search engines
+        </label>
+      </fieldset>
+    </Drawer>
+  );
+}
+
+function RedirectsCard({ site, list, reload }: { site: Site; list: Redirect[] | null; reload: () => void }) {
+  const { acct, can } = useAccount();
+  const run = useAction();
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const url = `/accounts/${acct.account.id}/sites/${site.id}/redirects`;
+  return (
+    <Card title="Redirects" actions={<span className="muted" style={{ fontSize: 13 }}>Old addresses that forward to new ones (301). Added for you when a page or tour moves.</span>} flush>
+      {list && list.length > 0 && (
+        <div className="tw">
+          <table className="tbl">
+            <tbody>
+              {list.map((r) => (
+                <tr key={r.id}>
+                  <td><code>{r.from}</code></td>
+                  <td style={{ width: 30 }}><Icon n="chevr" cls="sm muted" /></td>
+                  <td><code>{r.to}</code></td>
+                  <td className="r muted">{ago(r.createdAt)}</td>
+                  <td className="r" style={{ width: 40 }}>{can('websites', 'full') && <IconBtn cls="tb" n="trash" title={`Remove redirect from ${r.from}`} onClick={async () => (await run(() => api('DELETE', `${url}/${r.id}`), 'Redirect removed')) && reload()} />}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {can('websites', 'full') && (
+        <form
+          className="row"
+          style={{ padding: 16 }}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await run(() => api('POST', url, { from, to }), 'Redirect added')) {
+              setFrom('');
+              setTo('');
+              reload();
+            }
+          }}
+        >
+          <input className="in" style={{ flex: '1 1 200px' }} value={from} onChange={(e) => setFrom(e.target.value)} placeholder="/old-address" aria-label="From" />
+          <Icon n="chevr" cls="sm muted" />
+          <input className="in" style={{ flex: '1 1 200px' }} value={to} onChange={(e) => setTo(e.target.value)} placeholder="/new-address or https://…" aria-label="To" />
+          <Btn type="submit" disabled={!from || !to}>Add redirect</Btn>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+/* ---------- design: theme library ---------- */
+
+function DesignTab({ site, onChange }: { site: Site; onChange: () => void }) {
+  const { acct, base, can } = useAccount();
+  const { go } = useRoute();
+  const run = useAction();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const a = acct.account.id;
+  const themes = useLoad((s) => get<Theme[]>(`/accounts/${a}/sites/${site.id}/themes`, s), [a, site.id]);
+  const library = useLoad((s) => get<{ id: string; name: string; version: string; description: string }[]>(`/accounts/${a}/theme-library`, s), [a]);
+  const [uploadResult, setUploadResult] = useState<{ theme: Theme; issues: CheckIssue[] } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [publishIssues, setPublishIssues] = useState<CheckIssue[] | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const full = can('websites', 'full');
+  const T = `/accounts/${a}/sites/${site.id}/themes`;
+  const live = themes.data?.find((t) => t.role === 'main');
+  const others = themes.data?.filter((t) => t.role !== 'main') ?? [];
+  const edit = (t: Theme) => go(`${base}/websites/${site.id}/themes/${t.id}/editor`);
+  const preview = async (t: Theme) => {
+    const r = await run(() => api<{ url: string }>('POST', `${T}/${t.id}/preview-link`));
+    if (r) {
+      open(r.url, '_blank', 'noopener');
+      navigator.clipboard?.writeText(r.url).catch(() => {});
+      toast('Preview link copied. It works for 7 days.', 'link');
+    }
+  };
+  const publish = async (t: Theme) => {
+    if (!(await confirm({ title: `Publish ${t.name}?`, body: `${t.name} becomes the live design of ${site.name}. ${live ? `${live.name} stays in your library.` : ''}`, ok: 'Publish theme' }))) return;
+    try {
+      await api('POST', `${T}/${t.id}/publish`);
+      toast(`${t.name} is live`, 'rocket');
+      themes.reload();
+      onChange();
+    } catch (e) {
+      const det = (e as { details?: { issues?: CheckIssue[] } }).details;
+      if (det?.issues?.length) setPublishIssues(det.issues);
+      else toast((e as Error).message, 'alert');
+    }
+  };
+  const menu = (t: Theme) => [
+    { label: 'Customize', icon: 'palette', onClick: () => edit(t) },
+    { label: 'Preview link', icon: 'eye', onClick: () => preview(t) },
+    ...(full
+      ? [
+          ...(t.role !== 'main' ? [{ label: 'Publish', icon: 'rocket', onClick: () => publish(t) }] : []),
+          { label: 'Duplicate', icon: 'copy', onClick: async () => (await run(() => api('POST', T, { from: 'copy', themeId: t.id }), 'Theme duplicated')) && themes.reload() },
+          {
+            label: 'Rename',
+            icon: 'edit',
+            onClick: async () => {
+              const name = prompt('Theme name', t.name);
+              if (name && name !== t.name && (await run(() => api('PATCH', `${T}/${t.id}`, { name }), 'Renamed'))) themes.reload();
+            }
+          },
+          { label: 'Download .zip', icon: 'download', onClick: () => run(() => download(`${T}/${t.id}/download`, `${slugify(t.name)}.zip`)) },
+          ...(t.role !== 'main'
+            ? [
+                'sep' as const,
+                {
+                  label: 'Delete',
+                  icon: 'trash',
+                  danger: true,
+                  onClick: async () => {
+                    if (!(await confirm({ title: `Delete ${t.name}?`, body: 'Its customizations are deleted too. This can’t be undone.', ok: 'Delete theme', danger: true }))) return;
+                    if (await run(() => api('DELETE', `${T}/${t.id}`), 'Theme deleted')) themes.reload();
+                  }
+                }
+              ]
+            : [])
+        ]
+      : [])
+  ];
+  const changes = (t: Theme) => (t.customized || t.added ? `${t.customized} customized, ${t.added} added files` : 'No code changes');
+  return (
+    <div className="stack">
+      {themes.error && <ErrorBox error={themes.error} retry={themes.reload} />}
+      {live && (
+        <Card cls="th-card">
+          <div className="th-live">
+            <div className="th-shot">
+              <iframe title={`${live.name} preview`} src={site.liveVersion != null ? site.url : 'about:blank'} loading="lazy" tabIndex={-1} sandbox="" />
+            </div>
+            <div className="th-info">
+              <Pill tone="ok">Live theme</Pill>
+              <h2 style={{ fontSize: 22 }}>{live.name}</h2>
+              <div className="th-stats">
+                <span>
+                  Based on <b>{live.base.name} {live.base.version}</b>
+                </span>
+                <span>{changes(live)}</span>
+                <span>Saved {ago(live.updatedAt)}</span>
+              </div>
+              <div className="row">
+                <Btn kind="primary" icon="palette" onClick={() => edit(live)}>
+                  Customize
+                </Btn>
+                <PopMenu items={menu(live)} align="left" trigger={({ toggle, ref }) => <button type="button" className="btn" onClick={toggle} ref={ref} aria-label="More theme actions"><Icon n="more" /></button>} />
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+      <Card title="Theme library" actions={<span className="muted" style={{ fontSize: 13 }}>Try a different design without touching the live site.</span>} flush>
+        {others.length ? (
+          others.map((t) => (
+            <div className="th-row" key={t.id}>
+              <span className="ico-tile"><Icon n="palette" /></span>
+              <div className="grow">
+                <b>{t.name}</b>
+                <span className="sub">
+                  {t.base.kind === 'upload' ? 'Uploaded' : t.base.kind === 'blank' ? 'Blank theme' : `${t.base.name} ${t.base.version}`} · {changes(t)} · saved {ago(t.updatedAt)}
+                </span>
+              </div>
+              <Btn size="sm" onClick={() => edit(t)}>Customize</Btn>
+              {full && <Btn size="sm" onClick={() => publish(t)}>Publish</Btn>}
+              <PopMenu items={menu(t)} align="right" trigger={({ toggle, ref }) => <button type="button" className="tb" onClick={toggle} ref={ref} aria-label={`More for ${t.name}`}><Icon n="more" cls="sm" /></button>} />
+            </div>
+          ))
+        ) : (
+          <p className="muted" style={{ padding: '4px 16px 16px' }}>No other themes yet. Add one below to work on a new design.</p>
+        )}
+      </Card>
+      {full && (
+        <Card title="Add a theme">
+          <div className="ts-grid">
+            {library.data?.map((l) => (
+              <div className="ts-card" key={l.id}>
+                <div className="ts-b">
+                  <b>{l.name}</b>
+                  <p>{l.description}</p>
+                  <div><Btn size="sm" icon="plus" onClick={async () => (await run(() => api('POST', T, { from: 'library', id: l.id }), `${l.name} added`)) && themes.reload()}>Add {l.name}</Btn></div>
+                </div>
+              </div>
+            ))}
+            <div className="ts-card">
+              <div className="ts-b">
+                <b>Blank theme</b>
+                <p>The minimum: a layout, a content section and the templates every site needs. For building a design from scratch in code.</p>
+                <div><Btn size="sm" icon="plus" onClick={async () => (await run(() => api('POST', T, { from: 'blank' }), 'Blank theme added')) && themes.reload()}>Add blank theme</Btn></div>
+              </div>
+            </div>
+            <div className="ts-card">
+              <div className="ts-b">
+                <b>Upload a theme</b>
+                <p>A .zip with layout, templates, sections, snippets, assets, config and locales folders. Liquid, in the same format as Shopify themes.</p>
+                <div>
+                  <Btn size="sm" icon="upload" busy={uploading} onClick={() => file.current?.click()}>Upload .zip</Btn>
+                  <input
+                    ref={file}
+                    type="file"
+                    accept=".zip,application/zip"
+                    hidden
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!f) return;
+                      setUploading(true);
+                      const r = await run(() => api<{ theme: Theme; issues: CheckIssue[] }>('POST', `${T}/upload?name=${encodeURIComponent(f.name.replace(/\.zip$/i, ''))}`, undefined, { raw: f, type: 'application/zip' }));
+                      setUploading(false);
+                      if (r) {
+                        setUploadResult(r);
+                        themes.reload();
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+      {uploadResult && (
+        <Modal
+          wide
+          title={`${uploadResult.theme.name} uploaded`}
+          onClose={() => setUploadResult(null)}
+          foot={
+            <>
+              <Btn onClick={() => setUploadResult(null)}>Close</Btn>
+              <Btn kind="primary" icon="code" onClick={() => edit(uploadResult.theme)}>Open in the editor</Btn>
+            </>
+          }
+        >
+          <div className="stack">
+            <p>
+              It’s in your library, not live. Theme check found {uploadResult.issues.filter((i) => i.severity === 'error').length} errors and {uploadResult.issues.filter((i) => i.severity === 'warning').length} warnings.
+              {uploadResult.issues.some((i) => i.severity === 'error') && ' Fix the errors before publishing.'}
+            </p>
+            <IssueList issues={uploadResult.issues} />
+          </div>
+        </Modal>
+      )}
+      {publishIssues && <IssuesModal issues={publishIssues} onClose={() => setPublishIssues(null)} title="Fix these before publishing" />}
+    </div>
+  );
+}
+
+/* ---------- menus ---------- */
+
+function MenusTab({ site }: { site: Site }) {
+  const { acct, can } = useAccount();
+  const a = acct.account.id;
+  const menus = useLoad((s) => get<Menu[]>(`/accounts/${a}/sites/${site.id}/menus`, s), [a, site.id]);
+  const links = useLoad((s) => get<{ title: string; url: string; kind: string }[]>(`/accounts/${a}/sites/${site.id}/links`, s), [a, site.id]);
+  const [open, setOpen] = useState<Menu | null>(null);
+  const run = useAction();
+  const add = async () => {
+    const title = prompt('Menu name', 'Secondary menu');
+    if (!title) return;
+    const m = { handle: slugify(title), title, items: [] };
+    if (await run(() => api('PUT', `/accounts/${a}/sites/${site.id}/menus/${m.handle}`, m), 'Menu added')) {
+      menus.reload();
+      setOpen(m);
+    }
+  };
+  return (
+    <>
+      <Card title="Menus" actions={can('websites', 'full') && <Btn size="sm" icon="plus" onClick={add}>Add menu</Btn>} flush>
+        {menus.data ? (
+          <div className="tw">
+            <table className="tbl">
+              <tbody>
+                {menus.data.map((m) => (
+                  <tr key={m.handle} className="link" onClick={() => setOpen(m)}>
+                    <td>
+                      <b>{m.title}</b>
+                      <span className="sub">{m.items.map((i) => i.title).join(', ') || 'Empty'}</span>
+                    </td>
+                    <td className="r muted"><code>{m.handle}</code></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Loading />
+        )}
+      </Card>
+      {open && <MenuEditor site={site} menu={open} links={links.data ?? []} onClose={() => setOpen(null)} onSaved={() => (setOpen(null), menus.reload())} />}
+    </>
+  );
+}
+
+export function MenuEditor({ site, menu, links, onClose, onSaved }: { site: Site; menu: Menu; links: { title: string; url: string; kind: string }[]; onClose: () => void; onSaved: () => void }) {
+  const { acct, can } = useAccount();
+  const run = useAction();
+  const confirm = useConfirm();
+  type Row = { title: string; url: string; sub: boolean };
+  const flat = (items: MenuItem[]): Row[] => items.flatMap((i) => [{ title: i.title, url: i.url, sub: false }, ...(i.items ?? []).map((s) => ({ title: s.title, url: s.url, sub: true }))]);
+  const tree = (rows: Row[]): MenuItem[] => {
+    const out: MenuItem[] = [];
+    for (const r of rows) {
+      if (r.sub && out.length) (out[out.length - 1].items ??= []).push({ title: r.title, url: r.url });
+      else out.push({ title: r.title, url: r.url });
+    }
+    return out;
+  };
+  const [title, setTitle] = useState(menu.title);
+  const [rows, setRows] = useState<Row[]>(() => flat(menu.items));
+  const ro = !can('websites', 'full');
+  const set = (i: number, r: Partial<Row>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...r } : x)));
+  const swap = (i: number, j: number) => {
+    const n = [...rows];
+    [n[i], n[j]] = [n[j], n[i]];
+    if (n[0]?.sub) n[0] = { ...n[0], sub: false };
+    setRows(n);
+  };
+  const url = `/accounts/${acct.account.id}/sites/${site.id}/menus/${menu.handle}`;
+  return (
+    <Drawer
+      wide
+      title={menu.title}
+      onClose={onClose}
+      foot={
+        !ro && (
+          <>
+            {!['main-menu', 'footer'].includes(menu.handle) && (
+              <Btn kind="ghost danger" icon="trash" onClick={async () => (await confirm({ title: `Delete ${menu.title}?`, body: 'Sections that use it will show no links.', ok: 'Delete menu', danger: true })) && (await run(() => api('DELETE', url), 'Menu deleted')) && onSaved()}>
+                Delete
+              </Btn>
+            )}
+            <span className="spacer" />
+            <Btn onClick={onClose}>Cancel</Btn>
+            <Btn kind="primary" onClick={async () => (await run(() => api('PUT', url, { handle: menu.handle, title, items: tree(rows.filter((r) => r.title.trim())) }), 'Menu saved')) && onSaved()}>
+              Save menu
+            </Btn>
+          </>
+        )
+      }
+    >
+      <fieldset disabled={ro} className="stack" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        <Field label="Name">
+          <input className="in" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </Field>
+        <Field label="Links" hint="Indent a link to put it in a dropdown under the link above it.">
+          <div className="stack sm">
+            <datalist id="menu-links">
+              {links.map((l) => (
+                <option key={l.url} value={l.url}>
+                  {l.title}
+                </option>
+              ))}
+            </datalist>
+            {rows.map((r, i) => (
+              <div key={i} className={`menu-r ${r.sub ? 'sub' : ''}`}>
+                <Icon n={r.sub ? 'chevr' : 'link'} cls="sm" />
+                <input className="in" value={r.title} placeholder="Label" onChange={(e) => set(i, { title: e.target.value })} aria-label="Label" />
+                <input
+                  className="in"
+                  value={r.url}
+                  placeholder="/page or https://"
+                  list="menu-links"
+                  onChange={(e) => {
+                    const l = links.find((x) => x.url === e.target.value);
+                    set(i, { url: e.target.value, ...(l && !r.title ? { title: l.title } : {}) });
+                  }}
+                  aria-label="Link"
+                />
+                <IconBtn cls="tb" n={r.sub ? 'chevl' : 'chevr'} title={r.sub ? 'Outdent' : 'Indent'} disabled={i === 0} onClick={() => set(i, { sub: !r.sub })} />
+                <IconBtn cls="tb" n="arrowup" title="Move up" disabled={i === 0} onClick={() => swap(i, i - 1)} />
+                <IconBtn cls="tb" n="trash" title="Remove" onClick={() => setRows(rows.filter((_, j) => j !== i))} />
+              </div>
+            ))}
+            <div>
+              <Btn size="sm" icon="plus" onClick={() => setRows([...rows, { title: '', url: '', sub: false }])}>Add link</Btn>
+            </div>
+          </div>
+        </Field>
+      </fieldset>
+    </Drawer>
+  );
+}
+
+/* ---------- domains and publishing ---------- */
+
+function DomainsTab({ site }: { site: Site }) {
+  return (
+    <div className="stack">
+      <Card title="Domains" flush>
+        <div className="tw">
+          <table className="tbl">
+            <tbody>
+              {site.domains.map((d) => (
+                <tr key={d.host}>
+                  <td>
+                    <b>{d.host}</b>
+                    <span className="sub">{d.managed ? 'Free Makana address, HTTPS included' : 'Your domain'}</span>
+                  </td>
+                  <td>{d.primary && <Pill tone="info">Primary</Pill>}</td>
+                  <td className="r">{d.status === 'active' ? <Pill tone="ok">Connected</Pill> : <Pill tone="warn">{d.status.replace(/-/g, ' ')}</Pill>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      <Callout icon="globe">
+        Connecting your own domain, like www.yourbusiness.com, with automatic HTTPS arrives in the next release. Your free address keeps working after you connect one.
+      </Callout>
+    </div>
+  );
+}
+
+function PublishingTab({ site }: { site: Site }) {
+  const { acct } = useAccount();
+  const deploys = useLoad((s) => get<Deploy[]>(`/accounts/${acct.account.id}/sites/${site.id}/deploys`, s), [acct.account.id, site.id]);
+  const [poll, setPoll] = useState(0);
+  useEffect(() => {
+    if (deploys.data?.some((d) => d.status === 'building')) {
+      const t = setTimeout(() => (deploys.reload(), setPoll(poll + 1)), 2000);
+      return () => clearTimeout(t);
+    }
+  }, [deploys.data, poll, deploys]);
+  return (
+    <Card title="Publish history" flush>
+      {deploys.data ? (
+        deploys.data.length ? (
+          <div className="tw">
+            <table className="tbl stk">
+              <thead>
+                <tr>
+                  <th>Version</th>
+                  <th>Status</th>
+                  <th>Theme</th>
+                  <th>By</th>
+                  <th className="r">Files</th>
+                  <th className="r">When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deploys.data.map((d) => (
+                  <tr key={d.id}>
+                    <td className="lead"><b>Version {d.version}</b>{d.error && <span className="sub" style={{ color: 'var(--danger)' }}>{d.error}</span>}</td>
+                    <td data-l="Status">
+                      <Pill tone={d.status === 'live' ? 'ok' : d.status === 'failed' ? 'danger' : d.status === 'building' ? 'info' : 'mute'}>{d.status === 'superseded' ? 'Replaced' : d.status[0].toUpperCase() + d.status.slice(1)}</Pill>
+                    </td>
+                    <td data-l="Theme">{d.themeName}</td>
+                    <td data-l="By" className="muted">{d.by}</td>
+                    <td data-l="Files" className="r">{d.files} · {bytes(d.bytes)}</td>
+                    <td data-l="When" className="r muted">{ago(d.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty icon="rocket" title="Not published yet">Publishing builds every page and puts the site live at its address.</Empty>
+        )
+      ) : (
+        <Loading />
+      )}
+    </Card>
+  );
+}
+
+export { Link };

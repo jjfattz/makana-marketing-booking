@@ -1,0 +1,154 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width">
+    {% render 'section-head', heading: section.settings.heading %}
+    {%- if section.settings.summary != blank %}<p class="reviews__summary">{{ section.settings.summary | escape }}</p>{% endif -%}
+    <div class="grid" style="--cols: 3">
+      {%- for block in section.blocks -%}
+        <figure class="review card" {{ block.makana_attributes }}>
+          <span class="review__stars" aria-label="{{ block.settings.rating }} out of 5">{% for i in (1..block.settings.rating) %}★{% endfor %}</span>
+          <blockquote>{{ block.settings.quote | escape }}</blockquote>
+          <figcaption><b>{{ block.settings.author | escape }}</b>{% if block.settings.trip != blank %} · {{ block.settings.trip | escape }}{% endif %}</figcaption>
+        </figure>
+      {%- endfor -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Reviews",
+  "category": "Social proof",
+  "icon": "star",
+  "description": "Guest quotes with star ratings",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "What guests say"
+    },
+    {
+      "type": "text",
+      "id": "summary",
+      "label": "Summary line",
+      "default": "★★★★★ 4.9 from 2,180 reviews on Google and Tripadvisor"
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "sand"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "blocks": [
+    {
+      "type": "review",
+      "name": "Review",
+      "settings": [
+        {
+          "type": "textarea",
+          "id": "quote",
+          "label": "Quote",
+          "default": "The best day of our trip."
+        },
+        {
+          "type": "text",
+          "id": "author",
+          "label": "Name",
+          "default": "A happy guest"
+        },
+        {
+          "type": "text",
+          "id": "trip",
+          "label": "Tour"
+        },
+        {
+          "type": "range",
+          "id": "rating",
+          "label": "Stars",
+          "min": 1,
+          "max": 5,
+          "step": 1,
+          "default": 5
+        }
+      ]
+    }
+  ],
+  "max_blocks": 12,
+  "presets": [
+    {
+      "name": "Reviews",
+      "blocks": [
+        {
+          "type": "review",
+          "settings": {
+            "quote": "Best sunset of our whole trip. The crew made our daughter's birthday.",
+            "author": "Megan R.",
+            "trip": "Sunset Sail"
+          }
+        },
+        {
+          "type": "review",
+          "settings": {
+            "quote": "Saw six turtles in the first ten minutes. Guides were patient with our nervous swimmer.",
+            "author": "Daniel O.",
+            "trip": "Turtle Canyon Snorkel"
+          }
+        },
+        {
+          "type": "review",
+          "settings": {
+            "quote": "A humpback breached right beside the boat. Worth every penny.",
+            "author": "Aiko S.",
+            "trip": "Whale Watch Cruise"
+          }
+        }
+      ]
+    }
+  ]
+}
+{% endschema %}

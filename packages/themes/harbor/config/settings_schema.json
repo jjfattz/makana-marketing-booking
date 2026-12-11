@@ -1,0 +1,86 @@
+[
+  {
+    "name": "theme_info",
+    "theme_name": "Harbor",
+    "theme_version": "2.4.0",
+    "theme_author": "Makana",
+    "theme_documentation_url": "https://makana.app/docs/themes/harbor",
+    "theme_support_url": "https://makana.app/support"
+  },
+  {
+    "name": "Colours",
+    "settings": [
+      {
+        "type": "color_scheme_group",
+        "id": "color_schemes",
+        "label": "Colour schemes",
+        "definition": [
+          { "type": "color", "id": "background", "label": "Background", "default": "#ffffff" },
+          { "type": "color", "id": "text", "label": "Text", "default": "#16201f" },
+          { "type": "color", "id": "button", "label": "Buttons", "default": "#ff7a59" },
+          { "type": "color", "id": "button_text", "label": "Button text", "default": "#ffffff" },
+          { "type": "color", "id": "link", "label": "Links and icons", "default": "#0f3b4c" }
+        ],
+        "default": {
+          "light": { "name": "Light", "settings": { "background": "#ffffff", "text": "#16201f", "button": "#ff7a59", "button_text": "#ffffff", "link": "#0f3b4c" } },
+          "sand": { "name": "Sand", "settings": { "background": "#f6efe4", "text": "#16201f", "button": "#ff7a59", "button_text": "#ffffff", "link": "#0f3b4c" } },
+          "brand": { "name": "Brand", "settings": { "background": "#0f3b4c", "text": "#ffffff", "button": "#ff7a59", "button_text": "#ffffff", "link": "#ffffff" } },
+          "accent": { "name": "Accent", "settings": { "background": "#ff7a59", "text": "#ffffff", "button": "#0f3b4c", "button_text": "#ffffff", "link": "#ffffff" } },
+          "dark": { "name": "Dark", "settings": { "background": "#111615", "text": "#f2f3f1", "button": "#ff7a59", "button_text": "#ffffff", "link": "#ffffff" } }
+        }
+      }
+    ]
+  },
+  {
+    "name": "Typography",
+    "settings": [
+      { "type": "font_picker", "id": "heading_font", "label": "Headings", "default": "Schibsted Grotesk" },
+      { "type": "font_picker", "id": "body_font", "label": "Body text", "default": "Inter" },
+      { "type": "range", "id": "heading_scale", "label": "Heading size", "min": 80, "max": 130, "step": 5, "unit": "%", "default": 100 }
+    ]
+  },
+  {
+    "name": "Layout",
+    "settings": [
+      {
+        "type": "select",
+        "id": "page_width",
+        "label": "Page width",
+        "options": [
+          { "value": "1000", "label": "Narrow · 1000px" },
+          { "value": "1200", "label": "Normal · 1200px" },
+          { "value": "1400", "label": "Wide · 1400px" },
+          { "value": "full", "label": "Full width" }
+        ],
+        "default": "1200"
+      },
+      { "type": "range", "id": "spacing_scale", "label": "Space between sections", "min": 50, "max": 150, "step": 10, "unit": "%", "default": 100 },
+      { "type": "range", "id": "radius", "label": "Corner roundness", "min": 0, "max": 24, "step": 1, "unit": "px", "default": 10 }
+    ]
+  },
+  {
+    "name": "Buttons",
+    "settings": [
+      { "type": "select", "id": "button_style", "label": "Style", "options": [{ "value": "filled", "label": "Filled" }, { "value": "outline", "label": "Outline" }], "default": "filled" },
+      { "type": "select", "id": "button_case", "label": "Letters", "options": [{ "value": "normal", "label": "Normal" }, { "value": "upper", "label": "Uppercase" }], "default": "normal" }
+    ]
+  },
+  {
+    "name": "Logo and favicon",
+    "settings": [
+      { "type": "image_picker", "id": "logo", "label": "Logo", "info": "SVG, PNG or WebP. Shown in the header and footer." },
+      { "type": "range", "id": "logo_width", "label": "Logo width", "min": 60, "max": 260, "step": 10, "unit": "px", "default": 140 },
+      { "type": "text", "id": "logo_text", "label": "Name shown when there's no logo", "info": "Leave empty to use your business name" },
+      { "type": "image_picker", "id": "favicon", "label": "Favicon", "info": "Square PNG, 512 × 512" }
+    ]
+  },
+  {
+    "name": "Social media",
+    "settings": [
+      { "type": "url", "id": "social_instagram", "label": "Instagram" },
+      { "type": "url", "id": "social_facebook", "label": "Facebook" },
+      { "type": "url", "id": "social_tripadvisor", "label": "Tripadvisor" },
+      { "type": "url", "id": "social_youtube", "label": "YouTube" }
+    ]
+  }
+]

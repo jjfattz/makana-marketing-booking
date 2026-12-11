@@ -1,0 +1,18 @@
+{
+  "sections": {
+    "cart": {
+      "type": "cart"
+    },
+    "more": {
+      "type": "featured-tours",
+      "settings": {
+        "heading": "Add another adventure",
+        "link_label": ""
+      }
+    }
+  },
+  "order": [
+    "cart",
+    "more"
+  ]
+}

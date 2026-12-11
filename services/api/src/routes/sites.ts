@@ -1,0 +1,176 @@
+/** Sites, pages, menus, redirects, deploys and publishing. */
+import { Hono } from 'hono';
+import { Menu, PageInput, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
+import type { Platform } from '@makana/platform';
+import { presetTemplate, PAGE_PRESETS } from '@makana/themes';
+import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
+import { createSite, publishSite, repointMenu, siteTours, siteUrl } from '../sites.ts';
+import type { ThemeStore } from '../theme-store.ts';
+
+export function siteRoutes(p: Platform, store: ThemeStore) {
+  const r = new Hono<Env>();
+  r.use('*', withAccount(p));
+
+  const loadSite = async (a: string, s: string) => {
+    const site = await p.db.get<Site>(P.site(a, s));
+    if (!site) throw notFound('Site not found');
+    return site;
+  };
+  const view = (s: Site) => ({ ...s, url: siteUrl(s, p) });
+
+  r.get('/sites', need('websites'), async (c) => {
+    const list = await p.db.list<Site>(P.sites(c.get('account').id));
+    return c.json(list.map(view));
+  });
+  r.post('/sites', need('websites', 'full'), async (c) => {
+    const b = await body(c, SiteInput);
+    const site = await createSite(p, store, c.get('account'), b, c.get('user').email);
+    return c.json(view(site), 201);
+  });
+  r.get('/sites/:s', need('websites'), async (c) => c.json(view(await loadSite(c.get('account').id, c.req.param('s')))));
+  r.patch('/sites/:s', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const b = await body(c, SitePatch);
+    const next = { ...site, ...b, updatedAt: nowIso() };
+    await p.db.set(P.site(a, site.id), next);
+    return c.json(view(next));
+  });
+
+  r.post('/sites/:s/publish', need('websites', 'full'), async (c) => {
+    const site = await loadSite(c.get('account').id, c.req.param('s'));
+    const d = await publishSite(p, store, c.get('account'), site, c.get('user').email);
+    return c.json(d);
+  });
+  r.get('/sites/:s/deploys', need('websites'), async (c) => {
+    const list = await p.db.list<Deploy>(P.deploys(c.get('account').id, c.req.param('s')), { orderBy: ['version', 'desc'], limit: 30 });
+    return c.json(list);
+  });
+
+  /* ---------- pages ---------- */
+  r.get('/sites/:s/pages', need('websites'), async (c) => {
+    const a = c.get('account').id;
+    await loadSite(a, c.req.param('s'));
+    const list = await p.db.list<Page>(P.pages(a, c.req.param('s')));
+    return c.json(list.sort((x, y) => (x.path === '/' ? -1 : y.path === '/' ? 1 : x.path.localeCompare(y.path))));
+  });
+  r.get('/page-presets', (c) => c.json(Object.entries(PAGE_PRESETS).map(([id, x]) => ({ id, name: x.name, description: x.description }))));
+
+  r.post('/sites/:s/pages', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const b = await body(c, PageInput);
+    const path = b.path || `/${slugify(b.title) || 'page'}`;
+    const pages = await p.db.list<Page>(P.pages(a, site.id));
+    if (pages.some((x) => x.path === path)) throw conflict(`There's already a page at ${path}`);
+    if (path.startsWith(`/${site.tourPrefix}/`) || path.startsWith(`/${site.categoryPrefix}/`)) throw badRequest(`Addresses under /${site.tourPrefix}/ and /${site.categoryPrefix}/ are for tour and category pages`);
+    let template = b.template ?? '';
+    if (!template) {
+      // Each new page gets its own template file, built from the preset.
+      const handle = slugify(path.replace(/\//g, '-')) || 'page';
+      template = `page.${handle}`;
+      const theme = await p.db.get<Theme>(P.theme(a, site.id, site.mainThemeId));
+      if (theme) {
+        const { files } = await store.load(a, theme);
+        let name = template;
+        for (let i = 2; files.has(`templates/${name}.json`); i++) name = `${template}-${i}`;
+        template = name;
+        const tpl = presetTemplate(files, b.preset, b.title);
+        await store.save(a, site.id, theme.id, `templates/${template}.json`, JSON.stringify(tpl, null, 2) + '\n', c.get('user').email);
+      }
+    }
+    const now = nowIso();
+    const pg: Page = { id: newId(10), title: b.title, path, template, status: b.status ?? 'draft', system: false, seo: { title: '', description: '', noindex: false, ...b.seo }, createdAt: now, updatedAt: now };
+    await p.db.set(P.page(a, site.id, pg.id), pg);
+    return c.json(pg, 201);
+  });
+
+  r.patch('/sites/:s/pages/:id', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const pg = await p.db.get<Page>(P.page(a, site.id, c.req.param('id')));
+    if (!pg) throw notFound('Page not found');
+    const b = await body(c, PagePatch);
+    if (pg.system && b.path && b.path !== pg.path) throw badRequest(`The address of “${pg.title}” can’t change`);
+    if (pg.system && b.status === 'draft') throw badRequest(`“${pg.title}” is always published`);
+    if (b.path && b.path !== pg.path) {
+      const clash = (await p.db.list<Page>(P.pages(a, site.id), { where: [['path', '==', b.path]] })).length;
+      if (clash) throw conflict(`There's already a page at ${b.path}`);
+    }
+    const next: Page = { ...pg, ...b, seo: { ...pg.seo, ...(b.seo ?? {}) }, updatedAt: nowIso() };
+    await p.db.set(P.page(a, site.id, pg.id), next);
+    if (b.path && b.path !== pg.path) {
+      // Keep the old address working, and point menus at the new one.
+      const rd: Redirect = { id: newId(10), from: pg.path, to: b.path, createdAt: nowIso() };
+      await p.db.set(P.redirect(a, site.id, rd.id), rd);
+      for (const m of await p.db.list<Menu>(P.menus(a, site.id))) {
+        const [items, changed] = repointMenu(m.items, pg.path, b.path);
+        if (changed) await p.db.update(P.menu(a, site.id, m.handle), { items });
+      }
+    }
+    return c.json(next);
+  });
+
+  r.delete('/sites/:s/pages/:id', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const pg = await p.db.get<Page>(P.page(a, site.id, c.req.param('id')));
+    if (!pg) throw notFound('Page not found');
+    if (pg.system) throw badRequest(`“${pg.title}” is part of every site and can’t be deleted`);
+    await p.db.delete(P.page(a, site.id, pg.id));
+    return c.json({ ok: true });
+  });
+
+  /* ---------- menus ---------- */
+  r.get('/sites/:s/menus', need('websites'), async (c) => c.json(await p.db.list<Menu>(P.menus(c.get('account').id, c.req.param('s')))));
+  r.put('/sites/:s/menus/:handle', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const b = await body(c, Menu);
+    if (b.handle !== c.req.param('handle')) throw badRequest('The menu handle in the body must match the address');
+    await p.db.set(P.menu(a, site.id, b.handle), b);
+    return c.json(b);
+  });
+  r.delete('/sites/:s/menus/:handle', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    await p.db.delete(P.menu(a, c.req.param('s'), c.req.param('handle')));
+    return c.json({ ok: true });
+  });
+
+  /* ---------- redirects ---------- */
+  r.get('/sites/:s/redirects', need('websites'), async (c) => c.json(await p.db.list<Redirect>(P.redirects(c.get('account').id, c.req.param('s')))));
+  r.post('/sites/:s/redirects', need('websites', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const b = await body(c, RedirectInput);
+    if (b.from === b.to) throw badRequest('A redirect can’t point to itself');
+    const existing = await p.db.list<Redirect>(P.redirects(a, site.id), { where: [['from', '==', b.from]] });
+    if (existing.length) throw conflict(`${b.from} already redirects to ${existing[0].to}`);
+    const rd: Redirect = { id: newId(10), ...b, createdAt: nowIso() };
+    await p.db.set(P.redirect(a, site.id, rd.id), rd);
+    return c.json(rd, 201);
+  });
+  r.delete('/sites/:s/redirects/:id', need('websites', 'full'), async (c) => {
+    await p.db.delete(P.redirect(c.get('account').id, c.req.param('s'), c.req.param('id')));
+    return c.json({ ok: true });
+  });
+
+  /* ---------- quick list for pickers ---------- */
+  r.get('/sites/:s/links', need('websites'), async (c) => {
+    const a = c.get('account').id;
+    const site = await loadSite(a, c.req.param('s'));
+    const [pages, tours, cats] = await Promise.all([
+      p.db.list<Page>(P.pages(a, site.id)),
+      siteTours(p, a, site),
+      p.db.list<Category>(P.categories(a), { where: [['status', '==', 'published']] })
+    ]);
+    return c.json([
+      ...pages.filter((x) => x.path !== '/404').map((x) => ({ title: x.title, url: x.path, kind: 'page' })),
+      ...tours.map((t) => ({ title: t.name, url: `/${site.tourPrefix}/${t.slug}`, kind: 'tour' })),
+      ...cats.map((x) => ({ title: x.name, url: `/${site.categoryPrefix}/${x.slug}`, kind: 'category' }))
+    ]);
+  });
+
+  return r;
+}
+

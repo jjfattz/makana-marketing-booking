@@ -1,0 +1,207 @@
+<div class="hero hero--{{ section.settings.height }} hero--{{ section.settings.alignment }}{% if section.settings.visibility == 'desktop' %} only-desktop{% elsif section.settings.visibility == 'mobile' %} only-mobile{% endif %}">
+  <div class="hero__media media">
+    {%- render 'image', image: section.settings.image, placeholder: section.settings.placeholder, loading: 'eager', sizes: '100vw' -%}
+    <span class="hero__overlay" style="opacity: {{ section.settings.overlay | divided_by: 100.0 }}"></span>
+  </div>
+  <div class="page-width hero__content">
+    {%- if section.settings.heading != blank %}<h1 class="hero__title">{{ section.settings.heading | escape }}</h1>{% endif -%}
+    {%- if section.settings.text != blank %}<p class="hero__text">{{ section.settings.text | escape }}</p>{% endif -%}
+    {%- if section.blocks.size > 0 -%}
+      <div class="buttons">
+        {%- for block in section.blocks -%}
+          <a class="button{% if block.settings.style == 'secondary' %} button--ghost{% endif %}" href="{{ block.settings.link | default: '#' }}" {{ block.makana_attributes }}>{{ block.settings.label | escape }}</a>
+        {%- endfor -%}
+      </div>
+    {%- endif -%}
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Hero banner",
+  "category": "Banners",
+  "icon": "image",
+  "description": "Big photo with a heading and buttons",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Your next adventure starts here"
+    },
+    {
+      "type": "textarea",
+      "id": "text",
+      "label": "Text",
+      "default": "Small-group tours with local guides. Free cancellation up to 24 hours before."
+    },
+    {
+      "type": "image_picker",
+      "id": "image",
+      "label": "Image"
+    },
+    {
+      "type": "select",
+      "id": "placeholder",
+      "label": "Placeholder art (when there is no image)",
+      "options": [
+        {
+          "value": "sunset",
+          "label": "Sunset"
+        },
+        {
+          "value": "reef",
+          "label": "Reef"
+        },
+        {
+          "value": "ridge",
+          "label": "Ridge"
+        },
+        {
+          "value": "whale",
+          "label": "Whale"
+        },
+        {
+          "value": "island",
+          "label": "Island"
+        },
+        {
+          "value": "night",
+          "label": "Night"
+        },
+        {
+          "value": "fire",
+          "label": "Fire"
+        },
+        {
+          "value": "kayak",
+          "label": "Kayak"
+        }
+      ],
+      "default": "sunset"
+    },
+    {
+      "type": "select",
+      "id": "height",
+      "label": "Height",
+      "options": [
+        {
+          "value": "small",
+          "label": "Small"
+        },
+        {
+          "value": "medium",
+          "label": "Medium"
+        },
+        {
+          "value": "large",
+          "label": "Large"
+        },
+        {
+          "value": "full",
+          "label": "Full screen"
+        }
+      ],
+      "default": "large"
+    },
+    {
+      "type": "select",
+      "id": "alignment",
+      "label": "Text position",
+      "options": [
+        {
+          "value": "left",
+          "label": "Left"
+        },
+        {
+          "value": "center",
+          "label": "Center"
+        }
+      ],
+      "default": "left"
+    },
+    {
+      "type": "range",
+      "id": "overlay",
+      "label": "Darken the photo",
+      "min": 0,
+      "max": 80,
+      "step": 5,
+      "unit": "%",
+      "default": 45
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "blocks": [
+    {
+      "type": "button",
+      "name": "Button",
+      "limit": 2,
+      "settings": [
+        {
+          "type": "text",
+          "id": "label",
+          "label": "Label",
+          "default": "Find a tour"
+        },
+        {
+          "type": "url",
+          "id": "link",
+          "label": "Link",
+          "default": "/tours"
+        },
+        {
+          "type": "select",
+          "id": "style",
+          "label": "Style",
+          "options": [
+            {
+              "value": "primary",
+              "label": "Filled"
+            },
+            {
+              "value": "secondary",
+              "label": "Outline"
+            }
+          ],
+          "default": "primary"
+        }
+      ]
+    }
+  ],
+  "max_blocks": 2,
+  "presets": [
+    {
+      "name": "Hero banner",
+      "blocks": [
+        {
+          "type": "button"
+        }
+      ]
+    }
+  ]
+}
+{% endschema %}

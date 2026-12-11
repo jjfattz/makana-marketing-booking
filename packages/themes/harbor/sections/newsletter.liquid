@@ -1,0 +1,104 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width">
+    <div class="newsletter stack">
+      {%- if section.settings.heading != blank %}<h2 class="section-title">{{ section.settings.heading | escape }}</h2>{% endif -%}
+      {%- if section.settings.text != blank %}<p>{{ section.settings.text | escape }}</p>{% endif -%}
+      {%- form 'newsletter', class: 'inline-form' -%}
+        <label class="visually-hidden" for="email-{{ section.id }}">{{ 'forms.email' | t }}</label>
+        <input id="email-{{ section.id }}" class="input" type="email" name="email" required autocomplete="email" placeholder="{{ 'forms.email' | t }}">
+        <input type="hidden" name="list" value="{{ section.settings.list | escape }}">
+        <button class="button" type="submit">{{ section.settings.button_label | escape }}</button>
+      {%- endform -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Newsletter signup",
+  "category": "Forms",
+  "icon": "mail",
+  "description": "Email signup that adds people to your customers",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Get new dates first"
+    },
+    {
+      "type": "textarea",
+      "id": "text",
+      "label": "Text",
+      "default": "One email a month with new tours and local deals."
+    },
+    {
+      "type": "text",
+      "id": "button_label",
+      "label": "Button label",
+      "default": "Sign up"
+    },
+    {
+      "type": "text",
+      "id": "list",
+      "label": "Add signups to list",
+      "default": "newsletter"
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "brand"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "presets": [
+    {
+      "name": "Newsletter signup"
+    }
+  ]
+}
+{% endschema %}

@@ -1,0 +1,285 @@
+/** API client. Locally the session token is a signed dev token; in production it's a Firebase ID token. */
+
+export const API_URL: string = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8787';
+export const AUTH_URL: string = (import.meta.env.VITE_AUTH_URL as string | undefined) ?? API_URL;
+
+const KEY = 'makana.session';
+
+interface Session {
+  kind: 'session' | 'firebase';
+  token: string;
+  expiresAt?: string;
+}
+
+let session: Session | null = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? 'null');
+  } catch {
+    return null;
+  }
+})();
+const listeners = new Set<() => void>();
+export const onAuthChange = (f: () => void) => {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+  };
+};
+const emit = () => listeners.forEach((f) => f());
+
+export const signedIn = () => !!session;
+
+async function firebaseAuth() {
+  const { initializeApp, getApps } = await import('firebase/app');
+  const { getAuth } = await import('firebase/auth');
+  const app = getApps()[0] ?? initializeApp({ apiKey: import.meta.env.VITE_FIREBASE_API_KEY, authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN, projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID });
+  return getAuth(app);
+}
+
+async function bearer(): Promise<string | null> {
+  if (!session) return null;
+  if (session.kind === 'session') return session.token;
+  const auth = await firebaseAuth();
+  await auth.authStateReady();
+  return auth.currentUser ? auth.currentUser.getIdToken() : null;
+}
+
+export class ApiError extends Error {
+  status: number;
+  details?: unknown;
+  constructor(status: number, message: string, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+async function parse(res: Response) {
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  if (!res.ok) {
+    if (res.status === 401 && session) {
+      session = null;
+      localStorage.removeItem(KEY);
+      emit();
+    }
+    // Validation errors list fields; theme errors list files (shown by the caller).
+    const issues = (json?.error?.details?.issues ?? []) as { path?: (string | number)[]; message: string }[];
+    const fields = issues.filter((i) => Array.isArray(i.path));
+    const msg = json?.error?.message ?? `Request failed (${res.status})`;
+    throw new ApiError(res.status, fields.length ? `${msg}: ${fields.map((i) => `${i.path!.join('.') || 'value'} ${i.message.toLowerCase()}`).join('; ')}` : msg, json?.error?.details);
+  }
+  return json;
+}
+
+export async function api<T = any>(method: string, path: string, body?: unknown, opts: { raw?: Blob | ArrayBuffer | Uint8Array; type?: string; signal?: AbortSignal } = {}): Promise<T> {
+  const token = await bearer();
+  const headers: Record<string, string> = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  let payload: BodyInit | undefined;
+  if (opts.raw) {
+    headers['content-type'] = opts.type ?? 'application/octet-stream';
+    payload = opts.raw as BodyInit;
+  } else if (body !== undefined) {
+    headers['content-type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const res = await fetch(`${API_URL}/v1${path}`, { method, headers, body: payload, signal: opts.signal });
+  return parse(res);
+}
+export const get = <T = any>(path: string, signal?: AbortSignal) => api<T>('GET', path, undefined, { signal });
+
+/** Downloads a file that needs the session token (e.g. a theme .zip). */
+export async function download(path: string, filename: string) {
+  const token = await bearer();
+  const res = await fetch(`${API_URL}/v1${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) await parse(res);
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export async function startSignIn(email: string): Promise<{ devCode?: string }> {
+  const res = await fetch(`${AUTH_URL}/v1/auth/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) });
+  return parse(res);
+}
+
+export async function verifySignIn(email: string, code: string) {
+  const res = await fetch(`${AUTH_URL}/v1/auth/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, code }) });
+  const out = await parse(res);
+  if (out.kind === 'custom') {
+    const { signInWithCustomToken } = await import('firebase/auth');
+    await signInWithCustomToken(await firebaseAuth(), out.token);
+    session = { kind: 'firebase', token: '' };
+  } else session = { kind: 'session', token: out.token, expiresAt: new Date(Date.now() + out.expiresIn * 1000).toISOString() };
+  localStorage.setItem(KEY, JSON.stringify(session));
+  emit();
+}
+
+export async function signOut() {
+  if (session?.kind === 'firebase') {
+    const { signOut: so } = await import('firebase/auth');
+    await so(await firebaseAuth());
+  }
+  session = null;
+  localStorage.removeItem(KEY);
+  emit();
+}
+
+/* ---------- shapes returned by the API ---------- */
+
+export type Role = 'owner' | 'admin' | 'sales' | 'captain' | 'guide' | 'accountant' | 'designer';
+export type Level = 'none' | 'view' | 'full';
+export interface Me {
+  user: { id: string; email: string; name: string; staff: boolean };
+  accounts: { id: string; name: string; handle: string; kind: string; role: Role }[];
+}
+export interface AccountInfo {
+  account: { id: string; name: string; handle: string; kind: string; timezone: string; currency: string; locale: string; contactEmail: string; phone?: string };
+  role: Role;
+  permissions: Record<string, Level>;
+}
+export interface ImageRef {
+  src: string;
+  alt: string;
+  width?: number;
+  height?: number;
+}
+export interface Seo {
+  title: string;
+  description: string;
+  noindex: boolean;
+}
+export interface Tour {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'draft' | 'active' | 'archived';
+  source: 'own' | 'resale';
+  subtitle: string;
+  description: string;
+  highlights: string[];
+  knowBefore: string[];
+  faq: { q: string; a: string }[];
+  durationMinutes: number;
+  priceFrom: number;
+  priceUnit: string;
+  times: string[];
+  capacity: number;
+  categoryIds: string[];
+  images: ImageRef[];
+  location: { name: string; address: string; notes: string };
+  rating?: { score: number; count: number } | null;
+  template: string;
+  seo: Seo;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface Category {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'published' | 'hidden';
+  description: string;
+  image?: ImageRef | null;
+  sort: string;
+  tourOrder: string[];
+  template: string;
+  seo: Seo;
+}
+export interface Media {
+  id: string;
+  key: string;
+  url: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  width?: number;
+  height?: number;
+  alt: string;
+  createdAt: string;
+}
+export interface Site {
+  id: string;
+  name: string;
+  handle: string;
+  status: string;
+  domains: { host: string; primary: boolean; status: string; managed: boolean }[];
+  mainThemeId: string;
+  liveVersion: number | null;
+  publishedAt: string | null;
+  tours: 'all' | string[];
+  tourPrefix: string;
+  categoryPrefix: string;
+  url: string;
+}
+export interface Page {
+  id: string;
+  title: string;
+  path: string;
+  template: string;
+  status: 'draft' | 'published';
+  system: boolean;
+  seo: Seo;
+  updatedAt: string;
+}
+export interface MenuItem {
+  title: string;
+  url: string;
+  items?: MenuItem[];
+}
+export interface Menu {
+  handle: string;
+  title: string;
+  items: MenuItem[];
+}
+export interface Redirect {
+  id: string;
+  from: string;
+  to: string;
+  createdAt: string;
+}
+export interface Theme {
+  id: string;
+  name: string;
+  role: 'main' | 'unpublished';
+  base: { kind: string; name: string; version: string; key: string };
+  rev: number;
+  customized: number;
+  added: number;
+  updatedAt: string;
+  updatedBy: string;
+}
+export interface Deploy {
+  id: string;
+  version: number;
+  themeId: string;
+  themeName: string;
+  status: 'building' | 'live' | 'failed' | 'superseded';
+  files: number;
+  bytes: number;
+  error?: string;
+  by: string;
+  createdAt: string;
+}
+export interface Member {
+  uid: string;
+  email: string;
+  name: string;
+  role: Role;
+  status: 'invited' | 'active';
+  createdAt: string;
+}
+export interface CheckIssue {
+  severity: 'error' | 'warning' | 'info';
+  check: string;
+  file: string;
+  line?: number;
+  message: string;
+}

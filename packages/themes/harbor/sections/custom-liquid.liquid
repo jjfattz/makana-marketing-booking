@@ -1,0 +1,76 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width custom-liquid">{{ section.settings.liquid }}</div>
+</div>
+
+{% schema %}
+{
+  "name": "Custom Liquid",
+  "category": "Code",
+  "icon": "code",
+  "description": "Your own HTML and Liquid, right in the page",
+  "settings": [
+    {
+      "type": "liquid",
+      "id": "liquid",
+      "label": "Liquid or HTML",
+      "info": "Scripts are removed. Add JavaScript to the theme's assets instead.",
+      "default": "<p style=\"text-align:center\">Show a Hawaii ID at check-in for 15% off any {{ site.name }} tour.</p>"
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 20
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 20
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "presets": [
+    {
+      "name": "Custom Liquid"
+    }
+  ]
+}
+{% endschema %}

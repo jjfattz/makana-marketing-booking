@@ -1,0 +1,43 @@
+{
+  "general": {
+    "skip_to_content": "Skip to content",
+    "menu": "Menu",
+    "close": "Close",
+    "from": "from",
+    "per_person": "per person",
+    "per_group": "per group",
+    "all_tours": "All tours",
+    "view_all": "View all",
+    "book_now": "Book now",
+    "powered_by": "Booking by Makana"
+  },
+  "tours": {
+    "reviews": { "one": "{{ count }} review", "other": "{{ count }} reviews" },
+    "free_cancellation": "Free cancellation",
+    "no_tours": "New tours are coming soon.",
+    "departs": "Departs"
+  },
+  "booking": {
+    "about": "About this tour",
+    "highlights": "Highlights",
+    "check_availability": "Check availability",
+    "reserve_note": "Reserve now · free cancellation up to 24 hours before",
+    "loading": "Loading dates…"
+  },
+  "meeting": {
+    "directions": "Get directions"
+  },
+  "forms": {
+    "name": "Name",
+    "email": "Email address",
+    "phone": "Phone",
+    "date": "Preferred date",
+    "group_size": "Group size",
+    "message": "Tell us what you have in mind",
+    "thanks": "Thanks! We'll be in touch soon."
+  },
+  "cart": {
+    "loading": "Loading your cart…",
+    "empty": "Your cart is empty."
+  }
+}

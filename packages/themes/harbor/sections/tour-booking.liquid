@@ -1,0 +1,130 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width booking{% if section.settings.layout == 'below' %} booking--below{% endif %}">
+    <div class="booking__about stack">
+      <h2 class="h3">{{ section.settings.about_heading | escape }}</h2>
+      <div class="rte">{{ tour.description }}</div>
+      {%- if section.settings.show_highlights and tour.highlights.size > 0 -%}
+        <h3>{{ 'booking.highlights' | t }}</h3>
+        <ul class="check-list">
+          {%- for h in tour.highlights %}<li>{% render 'icon', name: 'check' %}<span>{{ h | escape }}</span></li>{% endfor -%}
+        </ul>
+      {%- endif -%}
+    </div>
+    <aside class="booking__widget card" id="book">
+      <makana-book tour="{{ tour.id }}" site="{{ site.id }}" label="{{ section.settings.button_label | escape }}">
+        <div class="book-fallback stack">
+          <div class="book-price">{{ tour.price | money }} <small>{% if tour.price_unit == 'group' %}{{ 'general.per_group' | t }}{% else %}{{ 'general.per_person' | t }}{% endif %}</small></div>
+          {%- if tour.times_label.size > 0 %}<p class="book-times">{% render 'icon', name: 'clock' %} {{ 'tours.departs' | t }} {{ tour.times_label | join: ' · ' }}</p>{% endif -%}
+          <a class="button button--wide" href="{{ tour.url }}#book">{{ section.settings.button_label | escape }}</a>
+          <small class="book-note">{{ 'booking.reserve_note' | t }}</small>
+        </div>
+      </makana-book>
+    </aside>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Tour details and booking",
+  "category": "Tour pages",
+  "icon": "calendar",
+  "description": "Description beside the live booking calendar",
+  "settings": [
+    {
+      "type": "text",
+      "id": "about_heading",
+      "label": "Description heading",
+      "default": "About this tour"
+    },
+    {
+      "type": "text",
+      "id": "button_label",
+      "label": "Button label",
+      "default": "Check availability"
+    },
+    {
+      "type": "select",
+      "id": "layout",
+      "label": "Layout",
+      "options": [
+        {
+          "value": "right",
+          "label": "Calendar on the right"
+        },
+        {
+          "value": "below",
+          "label": "Calendar below"
+        }
+      ],
+      "default": "right"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_highlights",
+      "label": "Show highlights",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 24
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 40
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "enabled_on": {
+    "templates": [
+      "tour"
+    ]
+  },
+  "limit": 1,
+  "presets": [
+    {
+      "name": "Tour details and booking"
+    }
+  ]
+}
+{% endschema %}

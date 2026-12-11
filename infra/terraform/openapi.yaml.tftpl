@@ -1,0 +1,85 @@
+# API Gateway routes. The services do their own sign-in checks (Firebase tokens), so the gateway passes every
+# request through. It calls Cloud Run with its own identity token and moves the caller's Authorization header to
+# X-Forwarded-Authorization, which the API reads.
+swagger: "2.0"
+info:
+  title: makana
+  version: "1.0.0"
+schemes:
+  - https
+produces:
+  - application/json
+x-google-backend:
+  address: ${api_url}
+  path_translation: APPEND_PATH_TO_ADDRESS
+  deadline: 120.0
+parameters:
+  path:
+    name: path
+    in: path
+    required: true
+    type: string
+responses:
+  passthrough:
+    description: Whatever the service returns
+paths:
+  /healthz:
+    get:
+      operationId: health
+      responses: { default: { $ref: "#/responses/passthrough" } }
+  /v1/auth/{path=**}:
+    post:
+      operationId: authPost
+      x-google-backend: { address: ${auth_url}, path_translation: APPEND_PATH_TO_ADDRESS, deadline: 30.0 }
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+    options:
+      operationId: authOptions
+      x-google-backend: { address: ${auth_url}, path_translation: APPEND_PATH_TO_ADDRESS, deadline: 30.0 }
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+  /v1/{path=**}:
+    get:
+      operationId: apiGet
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+    post:
+      operationId: apiPost
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+    put:
+      operationId: apiPut
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+    patch:
+      operationId: apiPatch
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+    delete:
+      operationId: apiDelete
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+    options:
+      operationId: apiOptions
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+  /preview/{path=**}:
+    get:
+      operationId: previewGet
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+  # Guest pages: paying through a payment link, and the booking page linked from every email.
+  /pay/{path=**}:
+    get:
+      operationId: payGet
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+    post:
+      operationId: payPost
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }
+  /b/{path=**}:
+    get:
+      operationId: bookingGet
+      parameters: [{ $ref: "#/parameters/path" }]
+      responses: { default: { $ref: "#/responses/passthrough" } }

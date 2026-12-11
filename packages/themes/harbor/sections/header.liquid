@@ -1,0 +1,122 @@
+{%- assign menu = section.settings.menu -%}
+<header {% render 'section-attrs', section: section, extra_class: 'site-header' %}{% if section.settings.sticky %} data-sticky{% endif %}>
+  <div class="page-width header{% if section.settings.logo_position == 'center' %} header--center{% endif %}">
+    {% render 'logo' %}
+    <nav class="header__nav" aria-label="Main">
+      {%- for link in menu.links -%}
+        <div class="header__item{% if link.links.size > 0 %} has-sub{% endif %}">
+          <a href="{{ link.url }}"{% if link.active %} aria-current="page"{% endif %}>{{ link.title | escape }}</a>
+          {%- if link.links.size > 0 -%}
+            <div class="header__sub">
+              {%- for sub in link.links -%}
+                <a href="{{ sub.url }}">{{ sub.title | escape }}</a>
+              {%- endfor -%}
+            </div>
+          {%- endif -%}
+        </div>
+      {%- endfor -%}
+    </nav>
+    {%- if section.settings.button_label != blank -%}
+      <a class="button button--sm header__cta" href="{{ section.settings.button_link | default: routes.tours_url }}">{{ section.settings.button_label | escape }}</a>
+    {%- endif -%}
+    <button class="header__burger" type="button" aria-label="{{ 'general.menu' | t }}" aria-expanded="false" data-menu-toggle>{% render 'icon', name: 'menu' %}</button>
+  </div>
+  <nav class="mobile-menu" aria-label="Main" hidden data-mobile-menu>
+    {%- for link in menu.links -%}
+      <a href="{{ link.url }}">{{ link.title | escape }}</a>
+      {%- for sub in link.links -%}<a class="mobile-menu__sub" href="{{ sub.url }}">{{ sub.title | escape }}</a>{%- endfor -%}
+    {%- endfor -%}
+  </nav>
+</header>
+
+{% schema %}
+{
+  "name": "Header",
+  "tag": "div",
+  "category": "Header",
+  "icon": "menu",
+  "description": "Logo, menu and a booking button",
+  "settings": [
+    {
+      "type": "select",
+      "id": "logo_position",
+      "label": "Logo position",
+      "options": [
+        {
+          "value": "left",
+          "label": "Left"
+        },
+        {
+          "value": "center",
+          "label": "Center"
+        }
+      ],
+      "default": "left"
+    },
+    {
+      "type": "link_list",
+      "id": "menu",
+      "label": "Menu",
+      "default": "main-menu"
+    },
+    {
+      "type": "text",
+      "id": "button_label",
+      "label": "Button label",
+      "default": "Book now"
+    },
+    {
+      "type": "url",
+      "id": "button_link",
+      "label": "Button link"
+    },
+    {
+      "type": "checkbox",
+      "id": "sticky",
+      "label": "Stay at the top when scrolling",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 14
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 14
+    }
+  ],
+  "enabled_on": {
+    "groups": [
+      "header"
+    ]
+  },
+  "limit": 1,
+  "presets": [
+    {
+      "name": "Header"
+    }
+  ]
+}
+{% endschema %}

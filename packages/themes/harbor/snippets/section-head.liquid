@@ -1,0 +1,7 @@
+{%- comment -%} Section heading with an optional link on the right. - heading, link_label, link_url {%- endcomment -%}
+{%- if heading != blank or link_label != blank -%}
+  <div class="section-head">
+    {%- if heading != blank %}<h2 class="section-title">{{ heading }}</h2>{% endif -%}
+    {%- if link_label != blank %}<a class="text-link" href="{{ link_url | default: routes.tours_url }}">{{ link_label }} →</a>{% endif -%}
+  </div>
+{%- endif -%}

@@ -1,0 +1,82 @@
+/* Additions for the live dashboard (the rest is the mockup's app.css). */
+
+.a-link { color: var(--accent-text); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.a-link:hover { text-decoration: underline; }
+.i.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.i.up { color: var(--ok); }
+.i.muted { color: var(--muted); }
+.pop-i { width: 100%; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.pop-i.on { background: var(--accent-soft); }
+.pop-i.danger { color: var(--danger); }
+.pop-i > span { flex: 1; line-height: 1.3; min-width: 0; }
+.pop-i small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.ed-pages { max-height: min(70vh, 560px); }
+.who-cell .thumb.tour-thumb { width: 52px; height: 38px; border-radius: 7px; overflow: hidden; flex: none; display: grid; place-items: center; background: var(--panel-2); color: var(--muted); }
+.thumb { overflow: hidden; background: var(--panel-2); display: grid; place-items: center; color: var(--muted); }
+.ws-top .av.thumb { width: 28px; height: 28px; border-radius: 7px; font-size: 11px; color: #fff; background: var(--avc); }
+.search { position: relative; display: flex; align-items: center; }
+.search > .i { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
+.search .in { padding-left: 34px; }
+.affix.r { flex-direction: row; }
+.notice { font-size: 12.5px; color: var(--muted); }
+.serp { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--panel); }
+.prob.err .i { color: var(--danger); }
+.prob[disabled] { cursor: default; }
+.prob[disabled]:hover { background: transparent; }
+.ins-menu .i { color: var(--muted); }
+.lib-c { cursor: pointer; padding: 12px; gap: 4px; }
+.lib-ic { width: 34px; height: 34px; border-radius: 9px; background: var(--panel-2); display: grid; place-items: center; color: var(--ink-2); }
+.sch-b { display: grid; justify-items: center; gap: 1px; padding: 7px 0; border-radius: 8px; font-size: 11px; cursor: pointer; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
+.sch-b b { font: 700 15px var(--display); }
+.drop-on { outline: 2px dashed var(--accent); outline-offset: -6px; }
+
+/* photo library */
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.media-c { display: grid; gap: 6px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.media-th { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line); }
+.media-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-c:hover .media-th { box-shadow: 0 0 0 2px var(--line-2); }
+.media-c.on .media-th { box-shadow: 0 0 0 3px var(--accent); }
+.media-ck { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.media-n { font-size: 12.5px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* theme card preview */
+.th-shot { position: relative; }
+.th-shot iframe { position: absolute; top: 0; left: 0; width: 1200px; height: 800px; border: 0; transform: scale(.3667); transform-origin: 0 0; pointer-events: none; background: #fff; }
+
+/* editor preview frames */
+.ed-canvas { display: flex; }
+.ed-frame { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.ed-frame.tablet, .ed-frame.phone { flex: none; }
+.ed-frames { position: relative; flex: 1; min-height: 0; background: #fff; }
+.ed-frames iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; visibility: hidden; }
+.ed-frames iframe.on { visibility: visible; }
+.ed-frames > p { position: absolute; inset: 0; display: grid; place-items: center; }
+
+/* code editor: a transparent textarea over highlighted code */
+.cx-stack { position: relative; flex: 1; }
+.cx-hl { position: absolute; inset: 0; pointer-events: none; }
+.cx-input { position: relative; display: block; width: 100%; border: 0; resize: none; overflow: hidden; background: transparent; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--ink); }
+.cx-input::selection { background: rgb(37 99 235 / .22); -webkit-text-fill-color: transparent; }
+.cx-input:focus { outline: none; }
+.cx-input[readonly] { caret-color: transparent; }
+
+/* section tree: row buttons only take room when needed, so names aren't cut short */
+.tr .tb { opacity: 1; display: none; flex: none; }
+.tr:hover .tb, .tr.on .tb, .tr:focus-within .tb, .tr.off .tb.vis { display: grid; }
+@media (hover: none) { .tr .tb { display: grid; } }
+
+/* workspace menu thumbnails */
+.pop-i .ws-th { width: 28px; height: 28px; border-radius: 7px; flex: none; }
+.pop-i .ico-tile.ws-th { display: grid; place-items: center; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* "Boarding" sits under AM/PM instead of running into the thumbnail. */
+.dep .tm small.now-l { margin-top: 1px; color: var(--accent); }
+/* Inline links in tables and detail lists, as in the mockup: underlined, text colour. */
+.u-link { text-decoration: underline; color: inherit; }
+
+/* Settings use fieldsets to lock read-only sections; classes add back card borders and padding. */
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }

@@ -1,0 +1,128 @@
+# Deploying Makana to Google Cloud
+
+**Status: written and checked locally, never applied.** `terraform validate` passes and all three images build and
+start, but nothing here has been run against a Google Cloud project yet. Expect to adjust things on the first deploy.
+
+## What gets created
+
+```
+                    ┌──────────── global HTTPS load balancer (one IP, Certificate Manager) ────────────┐
+app.<domain>  ───▶  │ dashboard bucket  (Cloud CDN, static React build)                                │
+api.<domain>  ───▶  │ API Gateway ──▶ Cloud Run makana-api   (/v1/*, /preview/*, /pay/*, /b/*)          │
+                    │             └─▶ Cloud Run makana-auth  (/v1/auth/*)                              │
+*.makana.site ───▶  │ Cloud Run makana-edge (Cloud CDN) ──▶ sites bucket (published static sites)      │
+                    └──────────────────────────────────────────────────────────────────────────────────┘
+Firestore (data) · content bucket (media, theme files) · Secret Manager · Artifact Registry · Firebase Auth
+```
+
+| Piece | File |
+|---|---|
+| APIs, Artifact Registry, Firestore, Firebase Auth, buckets, secrets, service accounts and their permissions | `terraform/main.tf` |
+| The three Cloud Run services | `terraform/run.tf` |
+| API Gateway and its routes | `terraform/gateway.tf`, `terraform/openapi.yaml.tftpl` |
+| Load balancer, CDN, certificates, HTTP→HTTPS | `terraform/lb.tf` |
+| Service image (one Dockerfile, `SERVICE=api\|auth\|edge`) and its Cloud Build step | `Dockerfile`, `cloudbuild.yaml` |
+| Cloud Scheduler job for scheduled work (every 5 minutes) | `terraform/run.tf` |
+
+Each service runs as its own service account with only what it needs: the edge can read published sites and look up
+host names, but can't write anything or send email; only the API and sign-in service can read the SendGrid key.
+
+**Scheduled work.** Guest reminders (24 h and 2 h before), thank-you emails, expired payment-link alerts, teammates'
+daily summaries and webhook retries run in `services/api/src/jobs.ts`. Cloud Scheduler (`makana-jobs`) calls
+`POST /internal/jobs` on the API's Cloud Run address every 5 minutes with an OIDC token from its own service account,
+which is the only extra identity allowed to invoke the API. API Gateway never forwards `/internal`, and the route
+answers only when `JOBS_ENABLED=1` (set on the API service). Every step marks its work first, so overlapping runs are
+safe. Locally, `npm run dev` runs the same jobs every minute.
+
+**Guest pages.** API Gateway forwards `/pay/*` (payment links) and `/b/*` (the signed "manage booking" page linked
+from every guest email) to the API.
+
+## First deploy
+
+Run from the repository root. `PROJECT` is the Google Cloud project, with billing turned on.
+
+```sh
+export PROJECT=your-project REGION=us-west1 TAG=$(git rev-parse --short HEAD)
+gcloud config set project $PROJECT
+
+# 1. A bucket for Terraform's state, created once.
+gcloud storage buckets create gs://$PROJECT-tfstate --location=$REGION --uniform-bucket-level-access
+cd infra/terraform
+terraform init -backend-config="bucket=$PROJECT-tfstate" -backend-config="prefix=makana"
+
+# 2. Settings. Keep this file out of git (it's ignored).
+cat > terraform.tfvars <<EOF
+project_id = "$PROJECT"
+region     = "$REGION"
+app_domain = "app.makana.example"
+api_domain = "api.makana.example"
+site_domain = "makana.site"
+mail_from  = "hello@makana.example"
+image_tag  = "$TAG"
+EOF
+
+# 3. The registry and secrets come first: Cloud Run needs images and secret values to start.
+terraform apply -target=google_project_service.apis -target=google_artifact_registry_repository.images -target=google_secret_manager_secret.secrets
+
+printf %s "$SENDGRID_API_KEY"                 | gcloud secrets versions add sendgrid-api-key --data-file=-
+openssl rand -base64 48 | tr -d '\n'          | gcloud secrets versions add auth-code-secret --data-file=-
+openssl rand -base64 48 | tr -d '\n'          | gcloud secrets versions add preview-secret   --data-file=-
+
+# 4. Build and push the images (Cloud Build, so nothing needs Docker locally).
+cd ../..
+for s in api auth edge; do
+  gcloud builds submit --region=$REGION --config=infra/cloudbuild.yaml \
+    --substitutions=_SERVICE=$s,_IMAGE=$REGION-docker.pkg.dev/$PROJECT/makana/$s:$TAG .
+done
+
+# 5. Everything else.
+cd infra/terraform && terraform apply
+terraform output dns_records
+```
+
+Add the records from `dns_records` at your DNS provider: A records for the app, API and site domains (including
+`*.makana.site`) pointing at the load balancer, and the CNAMEs that let Certificate Manager issue the certificate.
+Certificates usually take 15–60 minutes after the records resolve.
+
+### The dashboard
+
+```sh
+eval "$(terraform output -json dashboard_build_env | jq -r 'to_entries[] | "export \(.key)=\(.value)"')"
+cd ../.. && npm ci && npm run build
+B=gs://$(cd infra/terraform && terraform output -raw dashboard_bucket)
+gcloud storage rsync --recursive --delete-unmatched-destination-objects apps/dashboard/dist $B
+gcloud storage objects update $B/index.html --cache-control="no-cache"
+gcloud storage objects update "$B/assets/**" --cache-control="public, max-age=31536000, immutable"
+```
+
+### The first person in
+
+There's no public sign-up. Make yourself Makana staff, then create businesses from Makana HQ in the dashboard:
+
+```sh
+MAKANA_ENV=prod GOOGLE_CLOUD_PROJECT=$PROJECT CONTENT_BUCKET=$PROJECT-content SITES_BUCKET=$PROJECT-sites \
+DASHBOARD_URL=https://app.makana.example API_URL=https://api.makana.example \
+  node scripts/make-staff.ts you@makana.example "Your Name"
+```
+
+This uses your own `gcloud auth application-default login` credentials, so your account needs Firestore access.
+
+## Later deploys
+
+Build and push images with a new tag, then `terraform apply -var image_tag=<tag>`. Rebuild and sync the dashboard the
+same way as above.
+
+## Check on the first deploy
+
+- **API Gateway behind the load balancer.** The load balancer reaches API Gateway through a serverless network
+  endpoint group. Check it's offered in your region; if not, point `api.<domain>` straight at the gateway's own
+  hostname (`terraform output gateway_hostname`) instead.
+- **Client IPs for rate limits.** Sign-in and form rate limits use `X-Forwarded-For`. Log the header once in
+  production and set `trusted_proxy_hops` so `clientIp()` in `packages/platform` picks the caller's address, not a
+  proxy's.
+- **The sign-in header.** API Gateway sends its own identity token to Cloud Run and moves the dashboard's token to
+  `X-Forwarded-Authorization`; the API reads that header first. A tested request through the gateway confirms it.
+- **Upload sizes.** Cloud Run and API Gateway accept request bodies up to 32 MB, so theme .zip files are capped at
+  30 MB and photos at 20 MB.
+- **Form rate limits are per instance.** The edge's host cache and the form limiter live in memory. That's fine at
+  launch; they move to a shared store if instances multiply.

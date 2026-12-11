@@ -1,0 +1,120 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width split split--top">
+    <div class="split__text stack">
+      {%- if section.settings.heading != blank %}<h2 class="section-title">{{ section.settings.heading | escape }}</h2>{% endif -%}
+      {%- if section.settings.text != blank %}<div class="rte">{{ section.settings.text }}</div>{% endif -%}
+    </div>
+    {%- form 'inquiry', class: 'card form-card' -%}
+      <input type="hidden" name="send_to" value="{{ section.settings.send_to | escape }}">
+      <label class="field"><span>{{ 'forms.name' | t }}</span><input class="input" name="name" required autocomplete="name"></label>
+      <label class="field"><span>{{ 'forms.email' | t }}</span><input class="input" type="email" name="email" required autocomplete="email"></label>
+      <label class="field"><span>{{ 'forms.phone' | t }}</span><input class="input" type="tel" name="phone" autocomplete="tel"></label>
+      {%- if section.settings.ask_date %}<label class="field"><span>{{ 'forms.date' | t }}</span><input class="input" type="date" name="date"></label>{% endif -%}
+      {%- if section.settings.ask_size %}<label class="field"><span>{{ 'forms.group_size' | t }}</span><input class="input" type="number" min="1" name="group_size"></label>{% endif -%}
+      <label class="field"><span>{{ 'forms.message' | t }}</span><textarea class="input" name="message" rows="4"></textarea></label>
+      <button class="button" type="submit">{{ section.settings.button_label | escape }}</button>
+    {%- endform -%}
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Inquiry form",
+  "category": "Forms",
+  "icon": "inbox",
+  "description": "Questions for groups, charters and events",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Plan a private charter"
+    },
+    {
+      "type": "richtext",
+      "id": "text",
+      "label": "Text",
+      "default": "<p>Weddings, birthdays and company outings. Tell us what you have in mind and we'll reply within a day.</p>"
+    },
+    {
+      "type": "text",
+      "id": "button_label",
+      "label": "Button label",
+      "default": "Send inquiry"
+    },
+    {
+      "type": "text",
+      "id": "send_to",
+      "label": "Send inquiries to",
+      "info": "An email address on your team"
+    },
+    {
+      "type": "checkbox",
+      "id": "ask_date",
+      "label": "Ask for a date",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "ask_size",
+      "label": "Ask for group size",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "presets": [
+    {
+      "name": "Inquiry form"
+    }
+  ]
+}
+{% endschema %}

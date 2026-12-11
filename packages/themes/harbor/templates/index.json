@@ -1,0 +1,132 @@
+{
+  "sections": {
+    "hero": {
+      "type": "hero",
+      "blocks": {
+        "b1": {
+          "type": "button",
+          "settings": {
+            "label": "Find a tour",
+            "link": "/tours"
+          }
+        },
+        "b2": {
+          "type": "button",
+          "settings": {
+            "label": "Gift cards",
+            "link": "/gift-cards",
+            "style": "secondary"
+          }
+        }
+      },
+      "block_order": [
+        "b1",
+        "b2"
+      ],
+      "settings": {
+        "heading": "Your next adventure starts here"
+      }
+    },
+    "trust": {
+      "type": "trust-bar",
+      "blocks": {
+        "t1": {
+          "type": "item",
+          "settings": {
+            "icon": "star",
+            "title": "4.9 out of 5",
+            "text": "From Google and Tripadvisor reviews"
+          }
+        },
+        "t2": {
+          "type": "item",
+          "settings": {
+            "icon": "shield",
+            "title": "Free cancellation",
+            "text": "Up to 24 hours before"
+          }
+        },
+        "t3": {
+          "type": "item",
+          "settings": {
+            "icon": "users",
+            "title": "Small groups",
+            "text": "Room at the rail for everyone"
+          }
+        },
+        "t4": {
+          "type": "item",
+          "settings": {
+            "icon": "clock",
+            "title": "Local since 2009",
+            "text": "Family-run"
+          }
+        }
+      },
+      "block_order": [
+        "t1",
+        "t2",
+        "t3",
+        "t4"
+      ]
+    },
+    "featured": {
+      "type": "featured-tours",
+      "settings": {
+        "heading": "Most-booked tours"
+      }
+    },
+    "categories": {
+      "type": "category-tiles"
+    },
+    "story": {
+      "type": "image-with-text"
+    },
+    "reviews": {
+      "type": "reviews",
+      "blocks": {
+        "r1": {
+          "type": "review",
+          "settings": {
+            "quote": "Best sunset of our whole trip. The crew made our daughter's birthday.",
+            "author": "Megan R.",
+            "trip": "Sunset Sail"
+          }
+        },
+        "r2": {
+          "type": "review",
+          "settings": {
+            "quote": "Saw six turtles in the first ten minutes. Guides were patient with our nervous swimmer.",
+            "author": "Daniel O.",
+            "trip": "Turtle Canyon Snorkel"
+          }
+        },
+        "r3": {
+          "type": "review",
+          "settings": {
+            "quote": "A humpback breached right beside the boat. Worth every penny.",
+            "author": "Aiko S.",
+            "trip": "Whale Watch Cruise"
+          }
+        }
+      },
+      "block_order": [
+        "r1",
+        "r2",
+        "r3"
+      ]
+    },
+    "newsletter": {
+      "type": "newsletter"
+    }
+  },
+  "order": [
+    "hero",
+    "trust",
+    "featured",
+    "categories",
+    "story",
+    "reviews",
+    "newsletter"
+  ]
+}

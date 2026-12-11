@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="{{ request.locale.iso_code | split: '-' | first }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ page_title }}{% unless page_title contains site.name %} · {{ site.name }}{% endunless %}</title>
+    {%- if settings.favicon %}
+      <link rel="icon" href="{{ settings.favicon | image_url: width: 64 }}">
+    {%- endif %}
+    {%- assign font_href = settings.heading_font | font_url: settings.body_font -%}
+    {%- if font_href != blank %}
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+      <link rel="stylesheet" href="{{ font_href }}">
+    {%- endif %}
+    {% style %}
+      :root {
+        --font-heading: {{ settings.heading_font | font_family }};
+        --font-body: {{ settings.body_font | font_family }};
+        --heading-scale: {{ settings.heading_scale | divided_by: 100.0 }};
+        --radius: {{ settings.radius }}px;
+        --page-width: {% if settings.page_width == 'full' %}100%{% else %}{{ settings.page_width }}px{% endif %};
+        --spacing: {{ settings.spacing_scale | divided_by: 100.0 }};
+        --logo-width: {{ settings.logo_width }}px;
+        {%- assign brand = settings.color_schemes.brand | default: settings.color_schemes.first %}
+        {%- assign light = settings.color_schemes.light | default: settings.color_schemes.first %}
+        --brand: {{ brand.settings.background }};
+        --accent: {{ light.settings.button }};
+      }
+      {%- for scheme in settings.color_schemes %}
+      .color-{{ scheme.id }} {
+        --bg: {{ scheme.settings.background }};
+        --text: {{ scheme.settings.text }};
+        --button: {{ scheme.settings.button }};
+        --button-text: {{ scheme.settings.button_text }};
+        --link: {{ scheme.settings.link }};
+      }
+      {%- endfor %}
+    {% endstyle %}
+    {{ 'theme.css' | asset_url | stylesheet_tag }}
+    {{ 'custom.css' | asset_url | stylesheet_tag }}
+    {{ content_for_header }}
+  </head>
+  <body class="color-light template-{{ template.name }}{% if settings.button_style == 'outline' %} buttons-outline{% endif %}{% if settings.button_case == 'upper' %} buttons-upper{% endif %}">
+    <a class="skip-link" href="#main">{{ 'general.skip_to_content' | t }}</a>
+    {% sections 'header-group' %}
+    <main id="main">
+      {{ content_for_layout }}
+    </main>
+    {% sections 'footer-group' %}
+    <script src="{{ 'theme.js' | asset_url }}" defer></script>
+  </body>
+</html>
