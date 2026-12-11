@@ -53,6 +53,7 @@ import {
   todayFor
 } from '../booking.ts';
 import { can } from '@makana/core';
+import { emit } from '../webhooks.ts';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const time = z.string().regex(/^\d{2}:\d{2}$/);
@@ -84,6 +85,8 @@ const QuoteIn = z.object({ lines: z.array(LineIn.partial({ answers: true, guests
 
 const CSV = (rows: (string | number)[][]) => rows.map((r) => r.map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(',')).join('\n') + '\n';
 const dollars = (c: number) => (c / 100).toFixed(2);
+/** A session as availability.changed webhooks describe it: what can be booked, not the guide or note. */
+const sessionOut = (x: Pick<SessionOverride, 'date' | 'time' | 'closed' | 'extra' | 'cap' | 'prices' | 'channels'>) => ({ date: x.date, time: x.time, closed: x.closed, extra: x.extra, cap: x.cap, prices: x.prices ?? null, channels: x.channels ?? null });
 
 function orderMatches(o: Order, tab: string, channel: string) {
   const byTab: Record<string, (o: Order) => boolean> = {
@@ -163,6 +166,8 @@ export function sellRoutes(p: Platform) {
     const tour = await p.db.get<Tour>(P.tour(a, b.tourId));
     const what = b.closed === true ? 'Closed session' : b.closed === false ? 'Reopened session' : b.extra ? 'Added session' : b.prices ? 'Set session prices' : 'Changed session';
     await audit(p, a, who(c), `${what} · ${tour?.name ?? b.tourId} ${fmtDay(b.date)} ${time12(b.time)}${b.cap != null ? ` · ${b.cap} seats` : ''}`);
+    const was = sessionOut(cur ?? { date: b.date, time: b.time, closed: false, extra: false, cap: null });
+    if (JSON.stringify(was) !== JSON.stringify(sessionOut(next))) await emit(p, a, 'availability.changed', { tourId: b.tourId, sessions: [sessionOut(next)], reason: what });
     return c.json(next);
   });
   /** Change many sessions at once: capacity, guide, close or reopen. Sessions with more guests than a new capacity are skipped. */
@@ -177,6 +182,7 @@ export function sellRoutes(p: Platform) {
     const deps = await departures(p, a, b.from, b.to, { tourId: tour.id, includeClosed: true });
     let changed = 0;
     const skipped: string[] = [];
+    const sessions: ReturnType<typeof sessionOut>[] = [];
     for (const d of deps) {
       const [y, m, dd] = d.date.split('-').map(Number) as [number, number, number];
       if (!b.dows.includes(new Date(Date.UTC(y, m - 1, dd)).getUTCDay()) || !b.times.includes(d.time)) continue;
@@ -194,10 +200,13 @@ export function sellRoutes(p: Platform) {
       if (b.change === 'close') next.closed = true;
       if (b.change === 'reopen') next.closed = false;
       await p.db.set(P.session(a, id), next);
+      sessions.push(sessionOut(next));
       changed++;
     }
     const what = { cap: `capacity ${cap}`, guide: `guide ${b.value}`, close: 'closed', reopen: 'reopened' }[b.change];
     await audit(p, a, who(c), `Bulk edited ${changed} sessions · ${tour.name} · ${what}`);
+    // A guide change doesn't change what can be booked.
+    if (sessions.length && b.change !== 'guide') await emit(p, a, 'availability.changed', { tourId: tour.id, sessions, reason: `Bulk edit · ${what}` });
     return c.json({ changed, skipped });
   });
   /** Cancel a session for weather: refunds every booking in full and tells the guests. */
@@ -214,7 +223,9 @@ export function sellRoutes(p: Platform) {
       refunded += res.amount;
     }
     const cur = await p.db.get<SessionOverride>(P.session(a, id));
-    await p.db.set(P.session(a, id), { ...(cur ?? { id, tourId: b.tourId, date: b.date, time: b.time, extra: false, cap: null, guide: '' }), closed: true, note: b.reason, updatedAt: nowIso(), updatedBy: who(c).name });
+    const closed: SessionOverride = { ...(cur ?? { id, tourId: b.tourId, date: b.date, time: b.time, extra: false, cap: null, guide: '' }), closed: true, note: b.reason, updatedAt: nowIso(), updatedBy: who(c).name };
+    await p.db.set(P.session(a, id), closed);
+    await emit(p, a, 'availability.changed', { tourId: b.tourId, sessions: [sessionOut(closed)], reason: `Cancelled · ${b.reason}` });
     await audit(p, a, who(c), `Cancelled session for ${b.reason.toLowerCase()} · ${fmtDay(b.date)} ${time12(b.time)} · ${list.length} bookings`);
     return c.json({ bookings: list.length, orders: orders.length, refunded });
   });
@@ -442,6 +453,7 @@ export function sellRoutes(p: Platform) {
     const next = { ...cur, ...b, updatedAt: nowIso() };
     if (b.guests && b.guests[0]?.name && b.guests[0].name !== cur.name) next.name = cur.name;
     await p.db.set(P.booking(a, cur.id), next);
+    await emit(p, a, 'booking.updated', { booking: next, change: 'details' });
     return c.json(next);
   });
   r.post('/bookings/:id/checkin', need('checkin', 'full'), async (c) => {
@@ -516,6 +528,7 @@ export function sellRoutes(p: Platform) {
     const now = nowIso();
     const cust: Customer = CustomerSchema.parse({ ...b, email: b.email.toLowerCase(), id: newId(12), source: 'Added by hand', createdAt: now, updatedAt: now });
     await p.db.set(P.customer(a, cust.id), cust);
+    await emit(p, a, 'customer.created', { customer: cust });
     return c.json(cust, 201);
   });
   r.patch('/customers/:id', need('customers', 'full'), async (c) => {

@@ -211,12 +211,26 @@ for (const [name, scope, used] of [['Server · bookkeeping sync', 'read', 120], 
   const k = await call(owner, 'POST', `${A}/api-keys`, { name, scope });
   await p.db.update(P.apiKey(a, k.id), { lastUsedAt: ago(used), createdAt: ago(60 * 24 * 120) });
 }
-for (const [url, events, status] of [
-  ['https://ops.kaiocean.example/hooks/makana', ['booking.created', 'booking.updated', 'order.refunded'], 200],
-  ['https://hooks.zapier.example/catch/18823', ['order.paid'], 503]
+// Two weeks of daily [succeeded, sent] counts, as Settings → Developers shows them: the ops endpoint is at 99.9% over
+// 7 days; Zapier is at 96.2% with three failed tries today, all for one order.paid event that is waiting to retry.
+const hookStats = (seed: number, lo: number, hi: number, fails: Record<number, number>) => {
+  const r = rng(seed);
+  const out: Record<string, [number, number]> = {};
+  for (let d = -13; d <= 0; d++) {
+    const n = lo + Math.floor(r() * (hi - lo + 1));
+    out[addDays(TODAY, d)] = [n - (fails[d] ?? 0), n];
+  }
+  return out;
+};
+const zapierDays = [12, 10, 11, 13, 9, 12, 12];
+const hookIds: string[] = [];
+for (const [url, events, status, lastAt, stats] of [
+  ['https://ops.kaiocean.example/hooks/makana', ['booking.created', 'booking.updated', 'order.refunded'], 200, ago(3), hookStats(41, 100, 130, { [-9]: 2, [-3]: 1 })],
+  ['https://hooks.zapier.example/catch/18823', ['order.paid'], 503, ago(8), { ...hookStats(42, 9, 13, { [-11]: 1 }), ...Object.fromEntries(zapierDays.map((n, i) => [addDays(TODAY, i - 6), [n - (i === 6 ? 3 : 0), n]])) }]
 ] as const) {
   const w = await call(owner, 'POST', `${A}/webhooks`, { url, events });
-  await p.db.update(P.webhook(a, w.id), { lastStatus: status, createdAt: ago(60 * 24 * 90) });
+  await p.db.update(P.webhook(a, w.id), { lastStatus: status, lastAt, stats, createdAt: ago(60 * 24 * 90) });
+  hookIds.push(w.id);
 }
 
 /* ---------- websites ---------- */
@@ -531,6 +545,14 @@ console.log(`Placing ${plan.length} orders…`);
 for (const s of plan) await s.run();
 
 for (const c of await p.db.list<Customer>(P.customers(a))) await booking.refreshCustomer(p, a, c.id);
+
+// The Zapier endpoint's latest order.paid: tried 14, 13 and 8 minutes ago (HTTP 503 each time), next try in 22 minutes.
+{
+  const paid = (await p.db.list<Order>(P.orders(a))).filter((o) => o.status === 'paid' && o.createdAt <= ago(14)).sort((x, y) => y.createdAt.localeCompare(x.createdAt))[0]!;
+  const payload = JSON.stringify({ id: `evt_${newId(16)}`, type: 'order.paid', created: ago(14), account: a, data: { order: paid, amount: paid.paid } });
+  const id = newId(14);
+  await p.db.set(P.delivery(a, id), { id, webhookId: hookIds[1]!, type: 'order.paid', payload, attempts: 3, nextAt: NOW + 22 * 60_000, lastStatus: 503, createdAt: ago(14) });
+}
 console.log(`  orders done in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 
 /* ---------- past commission payouts to resellers ---------- */

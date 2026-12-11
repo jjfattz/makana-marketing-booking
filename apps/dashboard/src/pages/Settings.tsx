@@ -1867,7 +1867,12 @@ function WaiverModal({ w, tours, onClose, onSave }: { w: Waiver | null; tours: T
 /* ================= Developers ================= */
 
 type KeyRow = { id: string; name: string; prefix: string; scope: 'read' | 'write'; lastUsedAt: string | null; createdBy: string; createdAt: string };
-type HookRow = { id: string; url: string; events: string[]; on: boolean; lastStatus: number | null; createdAt: string };
+type HookRow = { id: string; url: string; events: string[]; on: boolean; lastStatus: number | null; lastAt: string | null; createdAt: string; success7: number | null; sent7: number; retrying: number };
+
+/** "sk_test_ab12…3Asz" as "sk_test_••••••••3Asz". */
+const maskKey = (prefix: string) => `${/^[a-z]+_(test|live)_/.exec(prefix)?.[0] ?? ''}••••••••${prefix.slice(-4)}`;
+/** Share of sends that succeeded, to one decimal; only a perfect week shows 100%. */
+const successPct = (x: number) => (x >= 1 ? '100%' : `${Math.min(99.9, Math.round(x * 1000) / 10).toFixed(1)}%`);
 
 function Developers() {
   const { a, acct } = useAcct();
@@ -1887,7 +1892,11 @@ function Developers() {
       toast((e as Error).message, 'alert');
     }
   };
-  const health = (h: HookRow) => (!h.on ? ['Paused', 'mute'] : h.lastStatus == null ? ['No deliveries yet', 'mute'] : h.lastStatus >= 200 && h.lastStatus < 300 ? ['Healthy', 'ok'] : ['Failing', 'warn']);
+  // Retrying: a failed send is waiting for its next try. Failing: the last send failed and no retries are left.
+  const health = (h: HookRow) =>
+    !h.on ? ['Paused', 'mute'] : h.retrying ? ['Retrying', 'warn'] : h.lastStatus == null ? ['No deliveries yet', 'mute'] : h.lastStatus >= 200 && h.lastStatus < 300 ? ['Healthy', 'ok'] : ['Failing', 'danger'];
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: acct.account.timezone }).format(new Date());
+  const example = `curl ${apiBase}/v1${a('/departures')}?date=${today} \\\n  -H "Authorization: Bearer sk_test_…"`;
   return (
     <>
       <Head title="Developers & API" sub="Build on Makana: read availability, create bookings and get events in your own systems." />
@@ -1912,7 +1921,7 @@ function Developers() {
                 empty={<p className="muted" style={{ padding: 16 }}>No API keys yet.</p>}
                 cols={[
                   { l: 'Name', f: (k) => <><b>{k.name}</b><span className="sub">{k.scope === 'write' ? 'Read and write · acts as a Sales rep' : 'Read only · acts as an Accountant'}</span></> },
-                  { l: 'Key', f: (k) => <code>{k.prefix}</code> },
+                  { l: 'Key', f: (k) => <code>{maskKey(k.prefix)}</code> },
                   { l: 'Last used', f: (k) => (k.lastUsedAt ? rel(k.lastUsedAt) : 'Never') },
                   {
                     l: '',
@@ -1955,7 +1964,7 @@ function Developers() {
                 cols={[
                   { l: 'Endpoint', f: (h) => <code>{h.url}</code> },
                   { l: 'Events', f: (h) => h.events.join(', ') },
-                  { l: 'Last delivery', r: true, f: (h) => (h.lastStatus == null ? '—' : h.lastStatus === 0 ? 'No response' : `HTTP ${h.lastStatus}`) },
+                  { l: 'Success, 7 d', r: true, f: (h) => (h.success7 == null ? '—' : <span title={`${h.sent7} sends in the last 7 days${h.lastStatus == null ? '' : ` · last: ${h.lastStatus === 0 ? 'no response' : `HTTP ${h.lastStatus}`}${h.lastAt ? `, ${rel(h.lastAt)}` : ''}`}`}>{successPct(h.success7)}</span>) },
                   { l: 'Status', f: (h) => <Pill tone={health(h)[1]}>{health(h)[0]}</Pill> },
                   {
                     l: '',
@@ -1992,8 +2001,11 @@ function Developers() {
         </section>
         <Card title="Example: list today’s departures">
           <div className="code">
+            <button className="copy" type="button" onClick={() => copyText(example, toast, 'Example copied')}>
+              Copy
+            </button>
             <span className="c"># Departures and open seats for a day</span>
-            {'\n'}curl {apiBase}/v1{a('/departures')}?date={new Intl.DateTimeFormat('en-CA', { timeZone: acct.account.timezone }).format(new Date())} \{'\n'}
+            {'\n'}curl {apiBase}/v1{a('/departures')}?date={today} \{'\n'}
             {'  '}-H <span className="s">"Authorization: Bearer sk_test_…"</span>
           </div>
         </Card>

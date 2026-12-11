@@ -23,7 +23,7 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-10)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (46 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (50 tests).
 
 | Area | State |
 |---|---|
@@ -35,6 +35,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Partners & resale (resellers, suppliers, commissions, payouts) | Built for partners inside one account. The cross-account network directory is planned |
 | Promotions (promo codes, automatic discounts, gift cards), Reports, Notifications | Built as management screens. **Discounts are not applied to orders yet** (see below) |
 | Settings: business, profile, team & roles, email & SMS, payments, taxes & fees, notification rules, policies & waivers, developers & API, plan, audit log | Built and compared with the mockup section by section |
+| Webhooks | Built. Signed events for orders, bookings, check-in, customers and availability (list and payloads at the top of `services/api/src/webhooks.ts`), retries, 7-day success rate and Healthy / Retrying / Failing in Settings → Developers. The seed's two endpoints and the retrying Zapier send are sample data |
 | Guest emails and texts | Templates with real variables (guests, meeting point, check-in time, signed "manage booking" link to `/b/:token`) |
 | Scheduled jobs (`services/api/src/jobs.ts`) | 24 h and 2 h reminders, thank-you emails, expired payment-link alerts, daily summaries, webhook retries. Cloud Scheduler every 5 min in production; every minute in `npm run dev` |
 | Alerts | Per-teammate rules for dashboard, email and text (quiet hours respected). Raised for: new booking, booking over $500, cancellation/refund, departure 90% full, payment link expired, website publish failed |
@@ -55,40 +56,39 @@ Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request
 editor (checked earlier).
 
 ### Beta blockers
-1. **Finish webhooks**: emit the events, test, seed, Developers screen. #2
-2. **Apply discounts to orders**: promo field in POS and checkout, automatic discounts, gift cards. #3
-3. **HQ Access requests page**: new businesses can request access but nobody can approve them in the UI. Also adds
+1. **Apply discounts to orders**: promo field in POS and checkout, automatic discounts, gift cards. #3
+2. **HQ Access requests page**: new businesses can request access but nobody can approve them in the UI. Also adds
    the "Request access" link to the sign-in page. #4
-4. **Guest booking on customer websites**: `<makana-calendar>` / `<makana-book>`, public availability, holds, Stripe
+3. **Guest booking on customer websites**: `<makana-calendar>` / `<makana-book>`, public availability, holds, Stripe
    Elements checkout through `placeOrder`. #5
-5. **Stripe Connect Express for real**: onboarding, platform fee, resale transfers, payout webhooks. #6
-6. **Custom domains**: DNS checks, certificates, the Domains & SSL tab, the "Domain or SSL problem" alert. #7
-7. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
-8. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
+4. **Stripe Connect Express for real**: onboarding, platform fee, resale transfers, payout webhooks. #6
+5. **Custom domains**: DNS checks, certificates, the Domains & SSL tab, the "Domain or SSL problem" alert. #7
+6. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
+7. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
    decision on how Makana collects plan fees. #9
 
 ### Makana HQ (staff)
-9. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
-10. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
-    these already exists in `services/api/src/routes/hq.ts`; today every HQ route shows the Accounts page.
+8. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
+9. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
+   these already exists in `services/api/src/routes/hq.ts`; today every HQ route shows the Accounts page.
 
 ### Websites
-11. Websites list: the mockup's preview cards. #16
-12. Google Analytics 4 and Meta pixel. #17
-13. Website page Overview tab: stats, health, top pages. #18
-14. Website page Embeds tab: script, components, allowed sites. #19
-15. Deploy history with Roll back and auto-publish. #20
-16. Editor: page settings panel, and render the desktop preview at desktop width. #21
+10. Websites list: the mockup's preview cards. #16
+11. Google Analytics 4 and Meta pixel. #17
+12. Website page Overview tab: stats, health, top pages. #18
+13. Website page Embeds tab: script, components, allowed sites. #19
+14. Deploy history with Roll back and auto-publish. #20
+15. Editor: page settings panel, and render the desktop preview at desktop width. #21
 
 ### Catalog and polish
-17. Categories: drag to reorder, URL pattern, page address column. #22
-18. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
+16. Categories: drag to reorder, URL pattern, page address column. #22
+17. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
 
 ### Later
-19. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
+18. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
     from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
     policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
-20. **Docs and deploy**: keep this file current; deploy only when the user asks.
+19. **Docs and deploy**: keep this file current; deploy only when the user asks.
 
 ## Comparing with the mockup
 
@@ -131,4 +131,7 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
 - **Per-tour tax rates replace, not add to, the general rates** for those tours. An order stores one `taxRate`; a line stores its own only when it differs.
 - **Alerts** are stored once per account with the events they belong to; each teammate's dashboard hides events they turned off, and email/text go out per teammate.
 - **Webhooks** never wait on the endpoint during a sale: the first send runs in the background, and the job runner retries anything unfinished after 1 min, 5 min, 30 min, 2 h and 8 h.
+  Events are sent from the booking service (`booking.ts`) and the session routes, so every way in (dashboard, API keys,
+  guest pages) sends them; a failed send never fails the change that raised it. Orders the seed places are `quiet` and send nothing.
+  `booking.updated` carries a `change` (`confirmed`, `rescheduled`, `cancelled`, `details`), since there is no separate cancelled event.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.
