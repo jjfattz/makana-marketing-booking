@@ -5,6 +5,7 @@ import { ConsoleMailer, SendGridMailer, type Mailer } from './mail.ts';
 import { ConsoleSms, FakePayments, PaymentError, StripePayments, TwilioSms, type Payments, type Sms } from './payments.ts';
 import { FakeBilling, StripeBilling, missingBilling, type Billing } from './billing.ts';
 import { GoogleCertificates, LocalCertificates, LocalDns, SystemDns, missingCertificates, type Certificates, type DnsResolver } from './domains.ts';
+import { CloudMonitoring, SampleMonitoring, type Monitoring } from './monitoring.ts';
 
 export * from './db.ts';
 export * from './blob.ts';
@@ -13,6 +14,7 @@ export * from './mail.ts';
 export * from './payments.ts';
 export * from './billing.ts';
 export * from './domains.ts';
+export * from './monitoring.ts';
 
 export interface Config {
   env: 'dev' | 'test' | 'prod';
@@ -53,6 +55,8 @@ export interface Platform {
   dns: DnsResolver;
   /** Google-managed certificates for custom domains (Certificate Manager). */
   certs: Certificates;
+  /** Latency, errors and instances of Makana's Cloud Run services (Cloud Monitoring; sample numbers locally). */
+  monitoring: Monitoring;
 }
 
 const env = (k: string, d?: string) => {
@@ -69,6 +73,7 @@ const env = (k: string, d?: string) => {
  * platform and Connect webhook endpoints, comma-separated) for Stripe's events, and TWILIO_ACCOUNT_SID,
  * TWILIO_AUTH_TOKEN, TWILIO_FROM for texts. Custom domains need LB_IPV4 and LB_IPV6 (the load balancer's addresses)
  * and CERT_MAP (its Certificate Manager map); WEBSITE_URL is Makana's own website (https://makanamarketing.com).
+ * HQ's service health reads Cloud Monitoring in GOOGLE_CLOUD_PROJECT (roles/monitoring.viewer) and shows REGION.
  * Development: MAKANA_ENV=dev (the default) keeps everything under DATA_DIR (.data).
  */
 export async function platformFromEnv(): Promise<Platform> {
@@ -114,7 +119,8 @@ export async function platformFromEnv(): Promise<Platform> {
         : missingPayments(),
       billing: process.env.STRIPE_SECRET_KEY ? new StripeBilling(process.env.STRIPE_SECRET_KEY) : missingBilling(),
       dns: new SystemDns(),
-      certs: process.env.CERT_MAP ? new GoogleCertificates(env('GOOGLE_CLOUD_PROJECT'), env('CERT_MAP')) : missingCertificates()
+      certs: process.env.CERT_MAP ? new GoogleCertificates(env('GOOGLE_CLOUD_PROJECT'), env('CERT_MAP')) : missingCertificates(),
+      monitoring: new CloudMonitoring(env('GOOGLE_CLOUD_PROJECT'))
     };
   }
   const dir = env('DATA_DIR', '.data');
@@ -146,7 +152,8 @@ export async function platformFromEnv(): Promise<Platform> {
     billing: new FakeBilling(db),
     // DEV_DNS=system looks up real DNS; otherwise answers come from devDns/<name> (see POST /dev/dns in scripts/dev.ts).
     dns: process.env.DEV_DNS === 'system' ? new SystemDns() : new LocalDns(db),
-    certs: new LocalCertificates(db)
+    certs: new LocalCertificates(db),
+    monitoring: new SampleMonitoring()
   };
 }
 
@@ -170,7 +177,7 @@ export function clientIp(xff: string | undefined, hops = Number(process.env.TRUS
 }
 
 /** A fresh in-memory platform for tests. */
-export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; sms: ConsoleSms; payments: FakePayments; billing: FakeBilling; dns: LocalDns; certs: LocalCertificates } {
+export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; sms: ConsoleSms; payments: FakePayments; billing: FakeBilling; dns: LocalDns; certs: LocalCertificates; monitoring: SampleMonitoring } {
   const tokens = new DevTokens('test-secret-test-secret');
   const db = new MemoryStore();
   return {
@@ -185,6 +192,7 @@ export function testPlatform(dir: string): Platform & { mailer: ConsoleMailer; s
     payments: new FakePayments(),
     billing: new FakeBilling(db),
     dns: new LocalDns(db),
-    certs: new LocalCertificates(db, 0)
+    certs: new LocalCertificates(db, 0),
+    monitoring: new SampleMonitoring()
   };
 }

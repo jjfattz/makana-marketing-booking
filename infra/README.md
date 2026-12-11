@@ -157,6 +157,16 @@ also goes to the edge, which redirects to HTTPS unless the business turned off F
 Certificate Manager's default quotas allow plenty of certificates and map entries for launch; check them in the
 console before there are thousands of domains. On the first deploy, connect one real domain end to end.
 
+### Service health in Makana HQ
+
+HQ's Domains & services page (and the Services card on the platform overview) reads Cloud Monitoring for the three
+Cloud Run services (`makana-api`, `makana-auth`, `makana-edge`): p95 request latency and the share of 5xx responses
+over the last hour, and the instances running now. Cloud Run reports these on its own; nothing is added to the
+services. The API's service account has `roles/monitoring.viewer`, `monitoring.googleapis.com` is enabled, and
+`REGION` (set on every service from `var.region`) is shown next to the numbers. The API reads Cloud Monitoring at most
+once a minute (`CloudMonitoring` in `packages/platform/src/monitoring.ts`). If it can't, HQ says why and shows the
+services as Unknown. Locally there's no Cloud Monitoring, so the page shows sample numbers labelled "Sample".
+
 ## Later deploys
 
 Build and push images with a new tag, then `terraform apply -var image_tag=<tag>`. Rebuild and sync the dashboard the
@@ -177,5 +187,7 @@ same way as above.
 - **Custom domains against real Certificate Manager.** The REST calls (`GoogleCertificates` in
   `packages/platform/src/domains.ts`) have only run against the local stand-in. Connect one real domain, watch the
   certificate go from PROVISIONING to ACTIVE, and remove it again to see the cleanup finish.
+- **Service health from Cloud Monitoring.** `CloudMonitoring` has only run against a stand-in in the tests. Open HQ →
+  Domains & services after the first deploy and compare the numbers with Cloud Run's Metrics tab for each service.
 - **Form rate limits are per instance.** The edge's host cache and the form limiter live in memory. That's fine at
   launch; they move to a shared store if instances multiply.

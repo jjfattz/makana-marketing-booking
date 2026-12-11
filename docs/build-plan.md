@@ -11,7 +11,7 @@ real data. Where a mockup feature isn't real yet, the product says so ("planned"
 | Folder | What it is | Runs on |
 |---|---|---|
 | `packages/core` | Domain types and validation (accounts, roles, tours, orders, bookings, settings, sites, themes), pricing and tax maths, sample tours | everywhere (only `@makana/core/calc` and `@makana/core/roles` are safe in the browser) |
-| `packages/platform` | Adapters for Firestore, Cloud Storage, SendGrid, Stripe, Twilio and sign-in tokens, each with a local version for development and tests | services |
+| `packages/platform` | Adapters for Firestore, Cloud Storage, SendGrid, Stripe, Twilio, Certificate Manager, Cloud Monitoring and sign-in tokens, each with a local version for development and tests | services |
 | `packages/themes` | The Liquid theme engine, theme check, publishing, and **Harbor**, the default theme | services |
 | `services/auth` | Email one-time codes (SendGrid) and Firebase custom tokens | Cloud Run behind API Gateway |
 | `services/api` | The dashboard API, guest booking on websites (`routes/book.ts`, and the `<makana-*>` components in `src/embed/v1.js`), guest payment and booking pages (`/pay/*`, `/b/*`), scheduled jobs (`jobs.ts`), webhooks (`webhooks.ts`) | Cloud Run behind API Gateway |
@@ -25,7 +25,7 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (101 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (102 tests).
 
 | Area | State |
 |---|---|
@@ -49,7 +49,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Alerts | Per-teammate rules for dashboard, email and text (quiet hours respected). Raised for: new booking, booking over $500, cancellation/refund, departure 90% full, payment link expired, website publish failed |
 | Taxes | Rates can apply to all tours or only chosen tours (those tours use their own rate instead); mixed orders tax each line at its own rate |
 | Onboarding | Request access form (linked from the sign-in page), review and approval in Makana HQ, welcome checklist |
-| Makana HQ | **Platform overview, Access requests and Accounts are built** (`apps/dashboard/src/pages/Hq.tsx`). Requests: Open / Approved / All, the request drawer (checks, plan, free address, internal note), Ask for info, Decline, and Approve, which shows what each provisioning step actually did. Accounts (#10): the mockup's columns (account with owner · since, type, plan, Stripe, status, sites, bookings 30 d), search by business, owner or domain, status and plan filters, and the account drawer (KPIs, owner, Stripe with what it still needs, the owner's last sign-in, subscription) with Open in support mode (logged), Send Stripe onboarding link, Resend owner sign-in invite, Change plan (plan, when, coupon, audit note) and Suspend / Reactivate. Status words come from `accountStats` in `routes/hq.ts`: Active, Onboarding, Attention (Stripe restricted), Suspended. Planned and labelled so: texting the Stripe link, a message to the owner and a second admin's approval when suspending. Platform overview (#11, `HqOverview`, `GET /hq/overview`): headline and KPIs (gross bookings and platform fees for 30 days with the change from the 30 days before, MRR with paying and trial counts, live websites with those made in 30 days, certificate problems), gross bookings by week, the 90-day onboarding funnel (requests, then the accounts made in those 90 days) with its biggest drop and domains waiting on DNS over 3 days, services, needs attention (failing plan payments, trials ended without a card, Stripe restricted, domain and certificate problems, waiting requests, high and urgent tickets), accounts by plan and account types. Platform fees are labelled Estimate: each account's plan percentage of its bookings, with cash sales and refunded fees not taken off. The real fee of each card charge is on `order.charges[].fee`, but the seed's orders have no charges, so switching needs seeded charges too. The other HQ routes (`/hq/infra`, `/hq/support`, `/hq/plans`, `/hq/audit`) each show their own "Planned" page until their issues land; the API for them exists |
+| Makana HQ | **Platform overview, Access requests, Accounts and Domains & services are built** (`apps/dashboard/src/pages/Hq.tsx`). Requests: Open / Approved / All, the request drawer (checks, plan, free address, internal note), Ask for info, Decline, and Approve, which shows what each provisioning step actually did. Accounts (#10): the mockup's columns (account with owner · since, type, plan, Stripe, status, sites, bookings 30 d), search by business, owner or domain, status and plan filters, and the account drawer (KPIs, owner, Stripe with what it still needs, the owner's last sign-in, subscription) with Open in support mode (logged), Send Stripe onboarding link, Resend owner sign-in invite, Change plan (plan, when, coupon, audit note) and Suspend / Reactivate. Status words come from `accountStats` in `routes/hq.ts`: Active, Onboarding, Attention (Stripe restricted), Suspended. Planned and labelled so: texting the Stripe link, a message to the owner and a second admin's approval when suspending. Platform overview (#11, `HqOverview`, `GET /hq/overview`): headline and KPIs (gross bookings and platform fees for 30 days with the change from the 30 days before, MRR with paying and trial counts, live websites with those made in 30 days, certificate problems), gross bookings by week, the 90-day onboarding funnel (requests, then the accounts made in those 90 days) with its biggest drop and domains waiting on DNS over 3 days, services, needs attention (failing plan payments, trials ended without a card, Stripe restricted, domain and certificate problems, waiting requests, high and urgent tickets), accounts by plan and account types. Platform fees are labelled Estimate: each account's plan percentage of its bookings, with cash sales and refunded fees not taken off. The real fee of each card charge is on `order.charges[].fee`, but the seed's orders have no charges, so switching needs seeded charges too. Domains & services (#12, `HqInfra`, `/hq/infra`): the custom domains table (every business's own domains, not free addresses, with certificate status in the mockup's words: Active, Waiting on DNS, Provisioning, Failed: <Google's reason>, Problem: <reason> for a live domain whose records broke; expiry; Retry, which re-checks now and replaces a failed certificate), the Services table (api, auth and edge on Cloud Run with p95 latency, 5xx share and instances over the last hour from Cloud Monitoring; then Firestore, SendGrid, Twilio, Stripe and Certificate Manager, which are only checked for being set up and say Configured or Not set up), and "How requests flow", rewritten to Makana's real architecture. Locally the Cloud Run numbers are sample numbers labelled Sample (on the overview's Services card too). The Status page button is labelled Planned (#38). Never run against real Cloud Monitoring yet. The other HQ routes (`/hq/support`, `/hq/plans`, `/hq/audit`) each show their own "Planned" page until their issues land; the API for them exists |
 | Deployment | `infra/` validated, never applied. Includes the Cloud Scheduler job and gateway routes for `/pay/*` and `/b/*` |
 
 ## What's left, in order
@@ -60,7 +60,7 @@ For each dashboard page: screenshot it next to the mockup (below), port the mock
 it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
 **Already matching the mockup** (only data differences): Overview, Point of sale, Orders, the order page, Bookings,
-Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests and Accounts, and Settings and the tour
+Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests, Accounts and Domains & services, and Settings and the tour
 editor (checked earlier).
 
 ### Beta blockers
@@ -83,7 +83,7 @@ editor (checked earlier).
 
 ### Makana HQ (staff)
 9. ~~Accounts page~~ Done (#10): the mockup's columns, filters and drawer with its actions.
-10. ~~Platform overview~~ Done (#11). Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
+10. ~~Platform overview~~ Done (#11). ~~Domains & services~~ Done (#12); a public status page for its button is #38. Support #13 · Plans & fees #14 · Audit log #15. The API for
    these already exists in `services/api/src/routes/hq.ts` (MRR, trials, plan MRR and coupons are real since #9); today these routes show a "Planned" page (`HqPlanned` in `Hq.tsx`); replace it route by route in `HqArea` in `App.tsx`. The
    "Create account manually" drawer and provisioning dialog in `Hq.tsx` are shared by Accounts and Access requests.
 
@@ -100,10 +100,11 @@ editor (checked earlier).
 18. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
 
 ### Later
-19. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
+19. Public status page at status.makanamarketing.com, which HQ's Domains & services button will open. #38
+20. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
     from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
     policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
-20. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
+21. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
     current" below); deploy only when the user asks.
 
 ## Keeping the docs current
@@ -276,4 +277,17 @@ Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full
   - **Failed payments**: Stripe's Smart Retries, then it cancels. Makana marks `failingSince`, notifies everyone in
     the dashboard and emails the owners on the first and last failure, and shows HQ attention items. Nothing is
     suspended automatically; that stays a staff decision. MRR counts active and past-due subscriptions after coupons.
+- **Service health** (`packages/platform/src/monitoring.ts`, `services()` in `services/api/src/routes/hq.ts`). The
+  numbers come from Cloud Monitoring, which Cloud Run fills on its own: `run.googleapis.com/request_latencies` (p95,
+  per service), `request_count` by `response_code_class` (errors are the 5xx share, two decimals) and
+  `container/instance_count` (now), over the last hour, read at most once a minute. A service is Degraded at 1% errors
+  or more, which also raises a "needs attention" item on the overview (never for sample numbers). This replaced the
+  API's in-process request timer (`metrics.ts`, removed), which only ever saw one instance. Locally and in tests
+  `SampleMonitoring` returns fixed numbers with `sample: true`, and HQ labels them Sample, as #12 asked. Firestore,
+  SendGrid, Twilio, Stripe and Certificate Manager aren't measured: their rows say only whether they're set up
+  (Configured / Not set up) and show "—" for latency and errors rather than a made-up 0. API Gateway has no row yet:
+  its metrics names haven't been checked against a real gateway.
+- **"How requests flow" shows Makana's real architecture**, not the mockup's (which had Cloud Functions, Pub/Sub and
+  separate checkout and email services that were never built). Change `FLOWS` in `Hq.tsx` when the infrastructure
+  changes.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

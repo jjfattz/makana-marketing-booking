@@ -16,6 +16,7 @@ locals {
     "firebase.googleapis.com",
     "identitytoolkit.googleapis.com",
     "cloudscheduler.googleapis.com",
+    "monitoring.googleapis.com",
   ])
   registry      = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
   dashboard_url = "https://${var.app_domain}"
@@ -193,6 +194,14 @@ resource "google_storage_bucket_iam_member" "edge_sites" {
 resource "google_project_iam_member" "api_certificates" {
   project = var.project_id
   role    = "roles/certificatemanager.editor"
+  member  = google_service_account.sa["api"].member
+}
+
+# Makana HQ's Domains & services page reads Cloud Run's latency, request and instance metrics
+# (packages/platform/src/monitoring.ts). Read-only.
+resource "google_project_iam_member" "api_monitoring" {
+  project = var.project_id
+  role    = "roles/monitoring.viewer"
   member  = google_service_account.sa["api"].member
 }
 

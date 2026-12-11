@@ -16,7 +16,6 @@ import { sellRoutes } from './routes/sell.ts';
 import { growRoutes } from './routes/grow.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { hqRoutes } from './routes/hq.ts';
-import { metrics } from './metrics.ts';
 import { VisitCounter } from './visits.ts';
 
 export { ThemeStore };
@@ -49,11 +48,6 @@ export function createApi(p: Platform, opts: { origins?: string[]; store?: Theme
   app.use('/v1/*', (c, next) => (c.req.path.startsWith('/v1/book/') || c.req.path.startsWith('/v1/visit/') || c.req.path === '/v1/embed.js' ? next() : dashboardCors(c, next)));
   app.use('/v1/*', bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json({ error: { message: 'That upload is too large' } }, 413) }));
 
-  app.use('/v1/*', async (c, next) => {
-    const t = performance.now();
-    await next();
-    metrics.record(performance.now() - t, c.res.status);
-  });
   app.get('/healthz', (c) => c.json({ ok: true }));
   // Cloud Scheduler runs reminders, link expiry and daily summaries here. API Gateway never forwards /internal,
   // and Cloud Run lets only the scheduler's and the gateway's identities in, so this is reachable only by the scheduler.
