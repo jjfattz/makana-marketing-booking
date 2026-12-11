@@ -12,3 +12,10 @@ const origins = (process.env.DASHBOARD_ORIGINS ?? p.config.dashboardUrl).split('
 const app = createApi(p, { origins });
 const port = Number(process.env.PORT ?? 8080);
 serve({ fetch: app.fetch, port }, () => console.log(`api listening on :${port}`));
+// Cloud Run sends SIGTERM and allows 10 seconds before stopping the instance: write the visits counted in memory.
+process.on('SIGTERM', () => {
+  app
+    .flushVisits()
+    .catch((e) => console.error('visits:', e))
+    .finally(() => process.exit(0));
+});

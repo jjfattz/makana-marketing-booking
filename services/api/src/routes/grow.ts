@@ -31,6 +31,7 @@ import type { Platform } from '@makana/platform';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
 import { audit, departures, issueGiftCard, primaryDomain, settingsOf, todayFor } from '../booking.ts';
 import { localDay } from './sell.ts';
+import { visitDays } from '../visits.ts';
 
 const net = (o: Order) => Math.max(0, o.paid - o.refunded);
 const sold = (o: Order) => o.status !== 'cancelled' || o.paid > 0;
@@ -253,13 +254,12 @@ export function growRoutes(p: Platform) {
       for (const o of inRange) { const s = idx.get(localDay(o.createdAt, tz).slice(0, 7)); if (s) s.v += nv(o); }
     }
     series = series.map(({ label, short, v, partial }) => ({ label, short, v, partial }));
-    // By website, with visits counted by the sites.
+    // By website, with the visits the sites' beacons counted (visits.ts).
     const sites = await p.db.list<Site>(P.sites(a));
     const bySite = await Promise.all(
       sites.map(async (s) => {
         const list = inRange.filter((o) => o.channel === 'website' && o.siteId === s.id);
-        const stats = await p.db.list<{ day: string; visits: number }>(`${P.site(a, s.id)}/stats`, { where: [['day', '>=', from]] });
-        const visits = stats.reduce((n, x) => n + x.visits, 0);
+        const visits = (await visitDays(p, a, s.id, from, today)).reduce((n, x) => n + x.visits, 0);
         const rev = list.reduce((n, o) => n + nv(o), 0);
         return { id: s.id, name: s.name, domain: primaryDomain(s), live: s.status === 'live', visits, orders: list.length, rate: visits ? list.length / visits : 0, revenue: rev, share: cur.revenue ? rev / cur.revenue : 0 };
       })

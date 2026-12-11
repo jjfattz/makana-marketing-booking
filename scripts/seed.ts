@@ -284,14 +284,29 @@ const kona = await makeSite('Kona Night Dives', 'kona-night-dives', { host: 'kon
 // The Kona site only sells the night snorkel; the main site keeps the old sunset URL working.
 await call(owner, 'PATCH', `${A}/sites/${kona.site.id}`, { tours: [tourId.manta!] });
 await call(owner, 'POST', `${A}/sites/${main.site.id}/redirects`, { from: '/tours/sunset-cruise', to: '/tours/sunset-sail-mai-tai-cruise' });
-// Visits for reports: one stats doc per day.
-for (let i = 0; i < 400; i++) {
-  const day = addDays(TODAY, -i);
-  const r = rng(hash(day));
-  const season = /-(12|01|02|03)-/.test(day) ? 1.25 : 1;
-  for (const [site, base] of [[main.site, 610], [whales.site, 100]] as const) {
+// Visits for reports and the website pages: one stats doc per day, as the sites' beacons write them (visits.ts in the
+// API), spread over each site's published pages: the home page most, then tour pages, then the rest.
+const pageWeights = async (site: Site) => {
+  const built = await p.sites.get(`${site.id}/v${site.liveVersion}/_makana/site.json`);
+  const pages: string[] = built ? JSON.parse(built.toString('utf8')).pages : ['/'];
+  let tour = 0;
+  return pages.map((path) => [path, path === '/' ? 30 : path.startsWith('/tours/') ? 14 / (1 + 0.35 * tour++) : /^\/(activities|categories)\//.test(path) ? 5 : 1.5] as const);
+};
+for (const [site, base] of [[main.site, 610], [whales.site, 100]] as const) {
+  const weights = await pageWeights(site);
+  const total = weights.reduce((n, [, w]) => n + w, 0);
+  for (let i = 0; i < 400; i++) {
     if (site === whales.site && i > 40) continue;
-    await p.db.set(`${P.site(a, site.id)}/stats/${day}`, { day, visits: Math.round(base * season * (0.8 + r() * 0.4) * (i === 0 ? 0.55 : 1)) });
+    const day = addDays(TODAY, -i);
+    const r = rng(hash(day + site.id));
+    const season = /-(12|01|02|03)-/.test(day) ? 1.25 : 1;
+    const visits = Math.round(base * season * (0.8 + r() * 0.4) * (i === 0 ? 0.55 : 1));
+    const pages: Record<string, number> = {};
+    for (const [path, w] of weights) {
+      const n = Math.round(((visits * w) / total) * (0.75 + r() * 0.5));
+      if (n) pages[path] = n;
+    }
+    await p.db.set(P.siteStat(a, site.id, day), { day, visits: Object.values(pages).reduce((n, x) => n + x, 0), pages });
   }
 }
 

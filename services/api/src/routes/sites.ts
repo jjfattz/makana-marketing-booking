@@ -1,12 +1,13 @@
-/** Sites, pages, menus, redirects, deploys and publishing. */
-import { Hono } from 'hono';
-import { DomainInput, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
+/** Sites, pages, menus, redirects, deploys, publishing and visits. */
+import { Hono, type Context } from 'hono';
+import { DomainInput, addDays, can, dayIn, type Order, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
 import type { Platform } from '@makana/platform';
 import { presetTemplate, PAGE_PRESETS } from '@makana/themes';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
 import { createSite, publishSite, repointMenu, siteTours, siteUrl } from '../sites.ts';
 import { checkDomain, connectDomain, makePrimary, recordsText, removeDomain, syncHosts } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
+import { siteTraffic, visitDays } from '../visits.ts';
 
 export function siteRoutes(p: Platform, store: ThemeStore) {
   const r = new Hono<Env>();
@@ -23,6 +24,24 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     const list = await p.db.list<Site>(P.sites(c.get('account').id));
     return c.json(list.map(view));
   });
+  /** Visits, orders and booking rate (see visits.ts), for every site or one site with its days and top pages. */
+  const traffic = async (c: Context<Env>, only?: string) => {
+    const acct = c.get('account');
+    const days = [7, 30, 90].includes(Number(c.req.query('days'))) ? Number(c.req.query('days')) : 30;
+    const today = dayIn(acct.timezone);
+    const from = addDays(today, -(days * 2 - 1));
+    const since = new Date(Date.parse(from) - 864e5).toISOString();
+    const [sites, orders] = await Promise.all([
+      only ? loadSite(acct.id, only).then((x) => [x]) : p.db.list<Site>(P.sites(acct.id)),
+      p.db.list<Order>(P.orders(acct.id), { where: [['createdAt', '>=', since]] })
+    ]);
+    const money = can(c.get('role'), 'orders');
+    return Promise.all(sites.map(async (s) => ({ id: s.id, ...siteTraffic(acct, s.id, await visitDays(p, acct.id, s.id, from, today), orders, days, money, today) })));
+  };
+  r.get('/sites/traffic', need('websites'), async (c) =>
+    c.json((await traffic(c)).map(({ id, visits, orders, rate, revenue, prev }) => ({ id, visits, orders, rate, revenue, prevVisits: prev.visits })))
+  );
+  r.get('/sites/:s/traffic', need('websites'), async (c) => c.json((await traffic(c, c.req.param('s')))[0]));
   r.post('/sites', need('websites', 'full'), async (c) => {
     const b = await body(c, SiteInput);
     const site = await createSite(p, store, c.get('account'), b, c.get('user').email);

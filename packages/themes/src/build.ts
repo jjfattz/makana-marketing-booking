@@ -26,7 +26,7 @@ export interface BuildInput {
   version: number;
   formAction?: string;
   componentsUrl?: string;
-  /** Where pages report a visit (one beacon per page view, no cookies). */
+  /** Where pages report a visit (one beacon per page view with the page's path, no cookies). */
   visitUrl?: string;
 }
 
@@ -56,7 +56,10 @@ export async function buildSite(input: BuildInput): Promise<BuildResult> {
   const issues: BuildResult['issues'] = [];
   const pages: string[] = [];
   const sitemap: string[] = [];
-  const beacon = input.visitUrl ? `<script>try{navigator.sendBeacon(${JSON.stringify(input.visitUrl)})}catch(e){}</script>` : '';
+  // One beacon per page view with the page's path. Headless browsers and pages shown in a frame don't count.
+  const beacon = input.visitUrl
+    ? `<script>(function(){try{if(navigator.webdriver||window.top!==window.self)return;navigator.sendBeacon(${JSON.stringify(input.visitUrl + '?p=')}+encodeURIComponent(location.pathname))}catch(e){}})()</script>`
+    : '';
   const html = (path: string, body: string) => out.push({ path, body: beacon && body.includes('</body>') ? body.replace(/<\/body>(?![\s\S]*<\/body>)/, `${beacon}</body>`) : body, contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=60, s-maxage=300' });
 
   const render = async (url: string, req: Parameters<ThemeRenderer['renderPage']>[0], noindex = false) => {
