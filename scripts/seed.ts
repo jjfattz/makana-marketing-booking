@@ -28,11 +28,12 @@ import {
   type Notification,
   type Order,
   type Partner,
+  type PlanBilling,
   type Site,
   type SupportTicket,
   type Tour
 } from '@makana/core';
-import { MemoryStore, platformFromEnv } from '@makana/platform';
+import { MemoryStore, platformFromEnv, type BillingInvoice } from '@makana/platform';
 import { PLACEHOLDERS, placeholderFile } from '@makana/themes';
 import { createApi, createAccount, connectedRef, userForEmail, P, booking } from '@makana/api';
 
@@ -76,6 +77,66 @@ for (const [email, name] of STAFF) {
   await p.db.update(P.user(u.id), { staff: true, lastSignInAt: ago(30) });
 }
 const jordan = await userForEmail(p, STAFF[0][0]);
+
+/* ---------- Makana plan history ---------- */
+
+const PLAN_PRICE: Record<string, number> = { starter: 4900, growth: 14900, pro: 39900 };
+await p.db.set(P.coupon('LAUNCH50'), { id: 'LAUNCH50', name: 'Launch offer', percentOff: 50, months: 3, active: true, createdAt: '2026-01-05T19:00:00.000Z' });
+await p.billing.coupon({ id: 'LAUNCH50', name: 'Launch offer', percentOff: 50, months: 3 });
+/**
+ * An account that's been on Makana since `since`: the 30-day trial, then a monthly invoice from the day it ended.
+ * Written to Makana's copy and to the local fake Stripe, so plan changes in the dev server carry on from here.
+ * `failing`: the card on file is declined and the latest invoice is open after two tries.
+ */
+async function planHistory(acctId: string, plan: string, since: string, opts: { failing?: boolean; launch50?: boolean } = {}) {
+  const b = (await p.db.get<PlanBilling>(P.billing(acctId)))!;
+  await p.billing.saveCard({ customer: b.customer, card: { number: opts.failing ? '4000 0000 0000 0341' : '4242 4242 4242 4242', exp: '08/28', cvc: '123' } });
+  for (const old of await p.db.list<BillingInvoice>(P.invoices(acctId))) {
+    await p.db.delete(P.invoice(acctId, old.id));
+    await p.db.delete(`devBilling/${old.id}`);
+  }
+  const month = (iso: string, n: number) => {
+    const d = new Date(iso);
+    d.setUTCMonth(d.getUTCMonth() + n);
+    return d.toISOString();
+  };
+  const trialEnd = new Date(Date.parse(since) + 30 * 864e5).toISOString();
+  const prefix = b.customer.slice(-8).toUpperCase();
+  const invoices: BillingInvoice[] = [];
+  const add = (start: string, end: string, total: number, reason: string, open = false) => {
+    const id = `in_seed_${acctId.slice(0, 6)}${invoices.length}`;
+    invoices.push({ id, number: `${prefix}-${String(invoices.length + 1).padStart(4, '0')}`, customer: b.customer, subscription: b.subscription, status: open ? 'open' : 'paid', total, paid: open ? 0 : total, remaining: open ? total : 0, periodStart: start, periodEnd: end, created: start, url: `https://invoice.stripe.com/test/${id}`, pdf: `https://invoice.stripe.com/test/${id}/pdf`, attempts: open ? 2 : 1, nextAttempt: open ? new Date(NOW + 2 * 864e5).toISOString() : null, reason });
+  };
+  add(since, trialEnd, 0, 'subscription_create');
+  let start = trialEnd;
+  for (let k = 1; Date.parse(start) <= NOW; k++) {
+    const end = month(trialEnd, k);
+    const last = Date.parse(end) > NOW;
+    add(start, end, opts.launch50 && k <= 3 ? PLAN_PRICE[plan]! / 2 : PLAN_PRICE[plan]!, 'subscription_cycle', last && opts.failing);
+    start = end;
+  }
+  const cur = invoices.at(-1)!;
+  const status = opts.failing ? 'past_due' : 'active';
+  for (const inv of invoices) {
+    await p.db.set(P.invoice(acctId, inv.id), { ...inv, updatedAt: inv.created });
+    await p.db.set(`devBilling/${inv.id}`, { ...inv, kind: 'invoice' });
+  }
+  const sub = (await p.db.get<Record<string, unknown>>(`devBilling/${b.subscription}`))!;
+  await p.db.set(`devBilling/${b.subscription}`, { ...sub, status, trialEnd, periodStart: cur.periodStart, periodEnd: cur.periodEnd });
+  if (opts.launch50) await p.db.set(`devBilling/${b.subscription}_discount`, { coupon: 'LAUNCH50', kind: 'discount', until: month(trialEnd, 3) });
+  await p.db.set(P.billing(acctId), {
+    ...b,
+    status,
+    trialEnd,
+    trialUsed: true,
+    periodStart: cur.periodStart,
+    periodEnd: cur.periodEnd,
+    card: { brand: 'visa', last4: opts.failing ? '0341' : '4242', expMonth: 8, expYear: 2028 },
+    coupon: opts.launch50 ? { id: 'LAUNCH50', name: 'Launch offer', percentOff: 50, months: 3, waits: false, until: month(trialEnd, 3) } : null,
+    failingSince: opts.failing ? cur.created : null,
+    updatedAt: cur.created
+  } satisfies PlanBilling);
+}
 const staffToken = (await p.issuer.issue({ uid: jordan.id, email: jordan.email, staff: true })).token;
 
 async function call<T = any>(token: string, method: string, path: string, body?: unknown, raw?: { type: string; data: string }): Promise<T> {
@@ -95,6 +156,7 @@ const OWNER = 'leilani@kaiocean.example';
 const account = await call(staffToken, 'POST', '/hq/accounts', { name: 'Kai Ocean Adventures', handle: 'kai-ocean', kind: 'both', plan: 'growth', ownerEmail: OWNER, ownerName: 'Leilani Kahale', invite: false });
 const a: string = account.id;
 await p.db.update(P.account(a), { createdAt: '2026-03-04T19:00:00.000Z' });
+await planHistory(a, 'growth', '2026-03-04T19:00:00.000Z');
 const ownerUser = await userForEmail(p, OWNER);
 await p.db.update(P.user(ownerUser.id), { phone: '(808) 555-0142', lastSignInAt: ago(1) });
 const owner = (await p.issuer.issue({ uid: ownerUser.id, email: OWNER, staff: false })).token;
@@ -800,6 +862,7 @@ for (const [name, handle, kind, plan, ownerName, email, stripe, since, siteHandl
   const { account: acct } = await createAccount(p, null, { name, handle, kind, plan, ownerEmail: email, ownerName, invite: false }, 'seed');
   otherIds[name] = acct.id;
   await p.db.update(P.account(acct.id), { createdAt: `${since}T19:00:00.000Z` });
+  await planHistory(acct.id, plan, `${since}T19:00:00.000Z`, { failing: handle === 'maui-sky-zip', launch50: handle === 'kona-reef' });
   const st = await booking.settingsOf(p, acct.id);
   const stripeId = `acct_test_${handle.replace(/-/g, '')}`;
   await p.db.set(P.settings(acct.id), { ...st, payments: { ...st.payments, status: stripe, accountId: stripeId, bankLast4: '1234', ...(stripe === 'restricted' ? { due: ['individual.verification.document'], disabledReason: 'requirements.past_due' } : {}) } });

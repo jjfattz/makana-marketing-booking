@@ -7,16 +7,19 @@
  * - payout.paid / payout.failed: the "Payout sent" alert, or a failed payout.
  * - charge.refunded: a refund made in Stripe's dashboard is recorded on the order and the transfers reversed.
  * - charge.dispute.created / closed: noted on the order, with an alert.
+ * - customer.subscription.* and invoice.*: Makana plan subscriptions (Stripe Billing on the platform account), see
+ *   billing.ts: status, trial ending, failed payments and the invoices list.
  *
  * Every event is handled once: its id is recorded first, so Stripe's retries are harmless.
  */
 import { Hono } from 'hono';
 import { fmtDay, money, nowIso, type Account, type Order } from '@makana/core';
-import { toConnected, type Platform, type StripeEvent } from '@makana/platform';
+import { toConnected, toInvoice, toSubscription, type Platform, type StripeEvent } from '@makana/platform';
 import { P } from '../lib.ts';
 import { applyConnected, connectedRef, dueWords, paymentRef, refundedInStripe } from '../connect.ts';
 import { notify, refreshCustomer } from '../booking.ts';
 import { emit } from '../webhooks.ts';
+import { billingEvent } from '../billing.ts';
 
 export function stripeRoutes(p: Platform) {
   const r = new Hono();
@@ -57,6 +60,12 @@ async function orderFor(p: Platform, pi: unknown) {
 
 export async function handle(p: Platform, e: StripeEvent) {
   const obj = e.data.object ?? {};
+  // Plan subscriptions live on Makana's own account, never a connected one.
+  if (!e.account && (e.type.startsWith('customer.subscription.') || e.type.startsWith('invoice.'))) {
+    if (obj.object === 'subscription') await billingEvent(p, { type: e.type, subscription: toSubscription(obj), at: e.created });
+    else if (obj.object === 'invoice') await billingEvent(p, { type: e.type, invoice: toInvoice(obj) });
+    return;
+  }
   switch (e.type) {
     case 'account.updated': {
       const acct = await accountFor(p, obj.id, obj.metadata);

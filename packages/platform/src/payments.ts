@@ -129,6 +129,8 @@ export interface StripeEvent {
   type: string;
   /** Set on events from connected accounts. */
   account?: string;
+  /** Unix seconds. Stripe doesn't promise to deliver events in order. */
+  created?: number;
   data: { object: any; previous_attributes?: any };
 }
 
@@ -164,6 +166,18 @@ const luhn = (n: string) => {
 };
 const brandOf = (n: string) => (/^4/.test(n) ? 'Visa' : /^5[1-5]|^2[2-7]/.test(n) ? 'Mastercard' : /^3[47]/.test(n) ? 'Amex' : /^6/.test(n) ? 'Discover' : 'Card');
 const hex = () => randomBytes(8).toString('hex');
+
+/** Checks raw card details the way Stripe's card field would (the local fakes only). Declines are up to the caller. */
+export function testCard(card?: CardInput) {
+  const n = (card?.number ?? '').replace(/\D/g, '');
+  if (!luhn(n)) throw new PaymentError('That card number isn’t valid. Check it and try again.');
+  const [mm, yy] = (card?.exp ?? '').split('/').map((x) => Number(x.trim()));
+  if (!mm || mm > 12 || yy === undefined || Number.isNaN(yy)) throw new PaymentError('Enter the expiry as MM / YY.');
+  const exp = new Date(2000 + (yy % 100), mm, 1);
+  if (exp.getTime() < Date.now()) throw new PaymentError('The card has expired.');
+  if (!/^\d{3,4}$/.test(card?.cvc ?? '')) throw new PaymentError('Enter the 3 or 4 digit security code.');
+  return { number: n, brand: brandOf(n), last4: n.slice(-4), expMonth: mm, expYear: 2000 + (yy % 100) };
+}
 
 /**
  * Accepts Stripe's test cards: 4242 4242 4242 4242 succeeds, 4000 0000 0000 0002 is declined. The PaymentMethod
@@ -203,15 +217,9 @@ export class FakePayments implements Payments {
       }
       return this.ok(c, 'Visa', c.paymentMethod === 'pm_card_authenticationRequired' ? '3184' : '4242');
     }
-    const n = (c.card?.number ?? '').replace(/\D/g, '');
-    if (!luhn(n)) throw new PaymentError('That card number isn’t valid. Check it and try again.');
-    if (n === '4000000000000002') throw new PaymentError('The card was declined.');
-    const [mm, yy] = (c.card?.exp ?? '').split('/').map((x) => Number(x.trim()));
-    if (!mm || mm > 12 || yy === undefined || Number.isNaN(yy)) throw new PaymentError('Enter the expiry as MM / YY.');
-    const exp = new Date(2000 + (yy % 100), mm, 1);
-    if (exp.getTime() < Date.now()) throw new PaymentError('The card has expired.');
-    if (!/^\d{3,4}$/.test(c.card?.cvc ?? '')) throw new PaymentError('Enter the 3 or 4 digit security code.');
-    return this.ok(c, brandOf(n), n.slice(-4));
+    const t = testCard(c.card);
+    if (t.number === '4000000000000002') throw new PaymentError('The card was declined.');
+    return this.ok(c, t.brand, t.last4);
   }
   async refund(r: { payment: string; amount: number; reverseTransfer?: boolean; refundFee?: boolean }) {
     const out = { ...r, id: `re_test_${hex()}` };
@@ -256,6 +264,19 @@ export class FakePayments implements Payments {
   }
 }
 
+/** One call to Stripe's REST API (form-encoded). Stripe's error message becomes a PaymentError, with its code and HTTP status. */
+export async function stripeCall(key: string, method: 'GET' | 'POST' | 'DELETE', path: string, form: Record<string, string> = {}, idempotency?: string) {
+  const qs = new URLSearchParams(form).toString();
+  const res = await fetch(`https://api.stripe.com/v1/${path}${method !== 'POST' && qs ? `?${qs}` : ''}`, {
+    method,
+    headers: { authorization: `Bearer ${key}`, ...(method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {}), ...(idempotency ? { 'idempotency-key': idempotency } : {}) },
+    body: method === 'POST' ? qs : undefined
+  });
+  const json = (await res.json()) as any;
+  if (!res.ok) throw new PaymentError(json?.error?.message ?? `Stripe error ${res.status}`, { code: json?.error?.code ?? '', status: res.status });
+  return json;
+}
+
 /** Stripe through its REST API. Card numbers never reach Makana: the dashboard and guest pages collect them with Stripe Elements. */
 export class StripePayments implements Payments {
   kind = 'stripe' as const;
@@ -265,16 +286,8 @@ export class StripePayments implements Payments {
     this.key = key;
     this.secrets = webhookSecrets;
   }
-  private async call(method: 'GET' | 'POST', path: string, form: Record<string, string> = {}, idempotency?: string) {
-    const qs = new URLSearchParams(form).toString();
-    const res = await fetch(`https://api.stripe.com/v1/${path}${method === 'GET' && qs ? `?${qs}` : ''}`, {
-      method,
-      headers: { authorization: `Bearer ${this.key}`, ...(method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {}), ...(idempotency ? { 'idempotency-key': idempotency } : {}) },
-      body: method === 'POST' ? qs : undefined
-    });
-    const json = (await res.json()) as any;
-    if (!res.ok) throw new PaymentError(json?.error?.message ?? `Stripe error ${res.status}`);
-    return json;
+  private call(method: 'GET' | 'POST', path: string, form: Record<string, string> = {}, idempotency?: string) {
+    return stripeCall(this.key, method, path, form, idempotency);
   }
   async charge(c: ChargeInput): Promise<ChargeResult> {
     let pi: any;

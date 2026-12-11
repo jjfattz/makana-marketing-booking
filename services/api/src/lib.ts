@@ -91,6 +91,10 @@ export const P = {
   job: (a: string, id: string) => `accounts/${a}/jobs/${id}`,
   /** Texts sent per month, for the plan's usage meter. */
   usage: (a: string, month: string) => `accounts/${a}/usage/${month}`,
+  /** The Makana plan subscription (Stripe Billing) and its invoices. */
+  billing: (a: string) => `accounts/${a}/config/billing`,
+  invoices: (a: string) => `accounts/${a}/invoices`,
+  invoice: (a: string, id: string) => `accounts/${a}/invoices/${id}`,
   webhooks: (a: string) => `accounts/${a}/webhooks`,
   webhook: (a: string, id: string) => `accounts/${a}/webhooks/${id}`,
   deliveries: (a: string) => `accounts/${a}/webhookDeliveries`,
@@ -108,6 +112,8 @@ export const P = {
   ticket: (id: string) => `hqTickets/${id}`,
   plans: () => 'hqPlans',
   plan: (id: string) => `hqPlans/${id}`,
+  coupons: () => 'hqCoupons',
+  coupon: (id: string) => `hqCoupons/${id}`,
   hqAudits: () => 'hqAudit',
   hqAudit: (id: string) => `hqAudit/${id}`,
   hqCounter: (name: string) => `hqCounters/${name}`
