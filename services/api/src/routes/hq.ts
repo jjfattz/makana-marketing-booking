@@ -158,6 +158,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
     const accounts = await p.db.list<Account>('accounts');
     const today = dayIn('Pacific/Honolulu');
     const from = addDays(today, -29);
+    const prevFrom = addDays(today, -59);
     const plans = await plansOf(p);
     return Promise.all(
       accounts.map(async (a) => {
@@ -168,8 +169,11 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
           p.db.list<Member>(P.members(a.id)),
           billingOf(p, a.id)
         ]);
-        const recent = orders.filter((o) => o.createdAt.slice(0, 10) >= from && (o.status !== 'cancelled' || o.paid > 0));
+        const counted = (o: Order) => o.status !== 'cancelled' || o.paid > 0;
+        const recent = orders.filter((o) => o.createdAt.slice(0, 10) >= from && counted(o));
         const gmv = recent.reduce((s, o) => s + Math.max(0, o.paid - o.refunded), 0);
+        // The 30 days before, for the overview's change figures.
+        const gmvPrev = orders.filter((o) => o.createdAt.slice(0, 10) >= prevFrom && o.createdAt.slice(0, 10) < from && counted(o)).reduce((s, o) => s + Math.max(0, o.paid - o.refunded), 0);
         const plan = plans.find((x) => x.id === a.plan) ?? plans[0];
         const owner = members.find((m) => m.role === 'owner');
         const ownerUser = owner ? await p.db.get<User>(P.user(owner.uid)) : null;
@@ -186,6 +190,8 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
           stripe: stripe === 'enabled' ? 'Enabled' : stripe === 'restricted' ? 'Restricted' : stripe === 'pending' ? 'Pending' : 'Not connected',
           sites: sites.length,
           liveSites: live,
+          /** Live sites made in the last 30 days. */
+          newLiveSites: sites.filter((s) => s.status === 'live' && s.createdAt.slice(0, 10) >= from).length,
           owner: owner?.name || owner?.email || '',
           ownerEmail: owner?.email ?? '',
           /** When the owner last signed in, or null if they never have (the invite is still waiting). */
@@ -200,6 +206,8 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
           domains: [...new Set(sites.flatMap((s) => [`${s.handle}.${p.config.siteDomain}`, ...s.domains.map((d) => d.host)]))],
           gmv,
           fees: Math.round((gmv * plan.feePct) / 100),
+          gmvPrev,
+          feesPrev: Math.round((gmvPrev * plan.feePct) / 100),
           orders30: recent.length,
           monthly: plan.monthly,
           /** What the subscription brings in a month (0 in a trial), and its Stripe Billing status. */
@@ -219,7 +227,7 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
   }
 
   r.get('/hq/overview', async (c) => {
-    const [stats, requests, tickets, domains] = await Promise.all([accountStats(), p.db.list<AccessRequest>(P.requests()), p.db.list<SupportTicket>(P.tickets()), domainList()]);
+    const [stats, requests, tickets, domains, plans] = await Promise.all([accountStats(), p.db.list<AccessRequest>(P.requests()), p.db.list<SupportTicket>(P.tickets()), domainList(), plansOf(p)]);
     const today = dayIn('Pacific/Honolulu');
     const weeks = Array.from({ length: 12 }, (_, i) => {
       const start = addDays(today, -7 * (11 - i) - 6);
@@ -240,21 +248,29 @@ export function hqRoutes(p: Platform, store: ThemeStore) {
       active: stats.filter((a) => a.status === 'Active').length,
       gmv: stats.reduce((s, a) => s + a.gmv, 0),
       fees: stats.reduce((s, a) => s + a.fees, 0),
+      /** The same figures for the 30 days before, for the change shown under each KPI. */
+      gmvPrev: stats.reduce((s, a) => s + a.gmvPrev, 0),
+      feesPrev: stats.reduce((s, a) => s + a.feesPrev, 0),
       mrr: stats.reduce((s, a) => s + a.mrr, 0),
+      paying: stats.filter((a) => a.mrr > 0).length,
       trials: stats.filter((a) => a.billing === 'trialing').length,
       liveSites: stats.reduce((s, a) => s + a.liveSites, 0),
+      newLiveSites: stats.reduce((s, a) => s + a.newLiveSites, 0),
       certProblems: domains.filter((d) => d.status === 'error'),
+      /** Custom domains still waiting on DNS more than 3 days after they were added. */
+      dnsWaiting: domains.filter((d) => d.status === 'pending-dns' && d.addedAt && Date.now() - Date.parse(d.addedAt) > 3 * 864e5).length,
       weeks,
       funnel,
-      byPlan: Object.entries(stats.reduce<Record<string, number>>((m, a) => ((m[a.planName] = (m[a.planName] ?? 0) + 1), m), {})),
+      // In the plans' own order (cheapest first), as Plans & fees lists them.
+      byPlan: plans.map((x) => [x.name, stats.filter((a) => a.plan === x.id).length] as const).filter(([, n]) => n > 0),
       byKind: { operator: stats.filter((a) => a.kind === 'operator').length, reseller: stats.filter((a) => a.kind === 'reseller').length, both: stats.filter((a) => a.kind === 'both').length },
       attention: [
         ...stats.filter((a) => a.billing === 'past_due' || a.billing === 'unpaid').map((a) => ({ ic: 'wallet', tone: 'danger', title: `Plan payment failing · ${a.name}`, sub: 'Stripe Billing is retrying the card', href: `/hq/accounts?open=${a.id}` })),
         ...stats.filter((a) => a.billing === 'paused').map((a) => ({ ic: 'wallet', tone: 'warn', title: `Trial ended without a card · ${a.name}`, sub: 'Plan paused', href: `/hq/accounts?open=${a.id}` })),
-        ...stats.filter((a) => a.stripe === 'Restricted').map((a) => ({ ic: 'card', tone: 'danger', title: `Stripe restricted · ${a.name}`, sub: 'Payouts paused', href: `/hq/accounts?open=${a.id}` })),
+        ...stats.filter((a) => a.stripe === 'Restricted').map((a) => ({ ic: 'card', tone: 'danger', title: `Stripe restricted · ${a.name}`, sub: ['Payouts paused', a.stripeDue.length ? `needs ${a.stripeDue.join(', ')}` : ''].filter(Boolean).join(' · '), href: `/hq/accounts?open=${a.id}` })),
         ...domains.filter((d) => d.status === 'error').map((d) => ({ ic: 'lock', tone: 'danger', title: `${d.liveAt ? 'Domain problem' : 'Certificate failed'} · ${d.host}`, sub: d.problem || d.account, href: '/hq/infra' })),
         ...(open.length ? [{ ic: 'inbox', tone: 'info', title: `${open.length} access request${open.length === 1 ? '' : 's'} waiting`, sub: `Oldest: ${ageText(open.map((x) => x.createdAt).sort()[0])}`, href: '/hq/requests' }] : []),
-        ...tickets.filter((t) => t.status === 'open' && (t.priority === 'high' || t.priority === 'urgent')).map((t) => ({ ic: 'lifebuoy', tone: 'warn', title: `${t.id} · ${t.subject}`, sub: t.accountName, href: `/hq/support?open=${t.id}` }))
+        ...tickets.filter((t) => t.status === 'open' && (t.priority === 'high' || t.priority === 'urgent')).map((t) => ({ ic: 'buoy', tone: 'warn', title: `${t.id} · ${t.subject}`, sub: t.accountName, href: `/hq/support?open=${t.id}` }))
       ],
       openRequests: open.length,
       services: services()

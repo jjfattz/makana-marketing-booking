@@ -49,7 +49,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Alerts | Per-teammate rules for dashboard, email and text (quiet hours respected). Raised for: new booking, booking over $500, cancellation/refund, departure 90% full, payment link expired, website publish failed |
 | Taxes | Rates can apply to all tours or only chosen tours (those tours use their own rate instead); mixed orders tax each line at its own rate |
 | Onboarding | Request access form (linked from the sign-in page), review and approval in Makana HQ, welcome checklist |
-| Makana HQ | **Access requests and Accounts are built** (`apps/dashboard/src/pages/Hq.tsx`). Requests: Open / Approved / All, the request drawer (checks, plan, free address, internal note), Ask for info, Decline, and Approve, which shows what each provisioning step actually did. Accounts (#10): the mockup's columns (account with owner · since, type, plan, Stripe, status, sites, bookings 30 d), search by business, owner or domain, status and plan filters, and the account drawer (KPIs, owner, Stripe with what it still needs, the owner's last sign-in, subscription) with Open in support mode (logged), Send Stripe onboarding link, Resend owner sign-in invite, Change plan (plan, when, coupon, audit note) and Suspend / Reactivate. Status words come from `accountStats` in `routes/hq.ts`: Active, Onboarding, Attention (Stripe restricted), Suspended. Planned and labelled so: texting the Stripe link, a message to the owner and a second admin's approval when suspending. The other HQ routes (`/hq`, `/hq/infra`, `/hq/support`, `/hq/plans`, `/hq/audit`) each show their own "Planned" page until their issues land; the API for them exists |
+| Makana HQ | **Platform overview, Access requests and Accounts are built** (`apps/dashboard/src/pages/Hq.tsx`). Requests: Open / Approved / All, the request drawer (checks, plan, free address, internal note), Ask for info, Decline, and Approve, which shows what each provisioning step actually did. Accounts (#10): the mockup's columns (account with owner · since, type, plan, Stripe, status, sites, bookings 30 d), search by business, owner or domain, status and plan filters, and the account drawer (KPIs, owner, Stripe with what it still needs, the owner's last sign-in, subscription) with Open in support mode (logged), Send Stripe onboarding link, Resend owner sign-in invite, Change plan (plan, when, coupon, audit note) and Suspend / Reactivate. Status words come from `accountStats` in `routes/hq.ts`: Active, Onboarding, Attention (Stripe restricted), Suspended. Planned and labelled so: texting the Stripe link, a message to the owner and a second admin's approval when suspending. Platform overview (#11, `HqOverview`, `GET /hq/overview`): headline and KPIs (gross bookings and platform fees for 30 days with the change from the 30 days before, MRR with paying and trial counts, live websites with those made in 30 days, certificate problems), gross bookings by week, the 90-day onboarding funnel (requests, then the accounts made in those 90 days) with its biggest drop and domains waiting on DNS over 3 days, services, needs attention (failing plan payments, trials ended without a card, Stripe restricted, domain and certificate problems, waiting requests, high and urgent tickets), accounts by plan and account types. Platform fees are labelled Estimate: each account's plan percentage of its bookings, with cash sales and refunded fees not taken off. The real fee of each card charge is on `order.charges[].fee`, but the seed's orders have no charges, so switching needs seeded charges too. The other HQ routes (`/hq/infra`, `/hq/support`, `/hq/plans`, `/hq/audit`) each show their own "Planned" page until their issues land; the API for them exists |
 | Deployment | `infra/` validated, never applied. Includes the Cloud Scheduler job and gateway routes for `/pay/*` and `/b/*` |
 
 ## What's left, in order
@@ -60,7 +60,7 @@ For each dashboard page: screenshot it next to the mockup (below), port the mock
 it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
 **Already matching the mockup** (only data differences): Overview, Point of sale, Orders, the order page, Bookings,
-Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Access requests and Accounts, and Settings and the tour
+Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests and Accounts, and Settings and the tour
 editor (checked earlier).
 
 ### Beta blockers
@@ -76,14 +76,14 @@ editor (checked earlier).
    `/sites/traffic`.
 7. ~~Makana plan billing~~ Done (#9): Stripe Billing for subscriptions, Stripe Connect for the booking fee (the
    owner's decision, 2026-12-11). Before launch: set up Billing in Stripe as in "Stripe" in `infra/README.md` and
-   run a subscription through a test clock. HQ's Accounts drawer changes plans and coupons (#10); the overview and Plans & fees pages come with #11 and #14 (the API is ready).
+   run a subscription through a test clock. HQ's Accounts drawer changes plans and coupons (#10); the overview shows MRR and trials (#11); the Plans & fees page comes with #14 (the API is ready).
 8. **Set up makanamarketing.com**: SendGrid sending domain (sign-in codes need it), DNS at Namecheap with the first
    deploy, Stripe settings, and the public website the dashboard and themes already link to (`/help`, `/support`,
    `/docs/themes/harbor`). #31
 
 ### Makana HQ (staff)
 9. ~~Accounts page~~ Done (#10): the mockup's columns, filters and drawer with its actions.
-10. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
+10. ~~Platform overview~~ Done (#11). Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
    these already exists in `services/api/src/routes/hq.ts` (MRR, trials, plan MRR and coupons are real since #9); today these routes show a "Planned" page (`HqPlanned` in `Hq.tsx`); replace it route by route in `HqArea` in `App.tsx`. The
    "Create account manually" drawer and provisioning dialog in `Hq.tsx` are shared by Accounts and Access requests.
 
