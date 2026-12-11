@@ -1,0 +1,177 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width">
+    <div class="trust">
+      {%- for block in section.blocks -%}
+        <div class="trust__item" {{ block.makana_attributes }}>
+          {% render 'icon', name: block.settings.icon %}
+          <span><b>{{ block.settings.title | escape }}</b><small>{{ block.settings.text | escape }}</small></span>
+        </div>
+      {%- endfor -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Trust bar",
+  "category": "Social proof",
+  "icon": "shield",
+  "description": "Ratings and promises in one row",
+  "settings": [
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "sand"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 24
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 24
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "blocks": [
+    {
+      "type": "item",
+      "name": "Item",
+      "settings": [
+        {
+          "type": "select",
+          "id": "icon",
+          "label": "Icon",
+          "options": [
+            {
+              "value": "star",
+              "label": "Star"
+            },
+            {
+              "value": "shield",
+              "label": "Shield"
+            },
+            {
+              "value": "users",
+              "label": "People"
+            },
+            {
+              "value": "clock",
+              "label": "Clock"
+            },
+            {
+              "value": "heart",
+              "label": "Heart"
+            },
+            {
+              "value": "pin",
+              "label": "Map pin"
+            },
+            {
+              "value": "leaf",
+              "label": "Leaf"
+            },
+            {
+              "value": "sun",
+              "label": "Sun"
+            },
+            {
+              "value": "check",
+              "label": "Check"
+            }
+          ],
+          "default": "check"
+        },
+        {
+          "type": "text",
+          "id": "title",
+          "label": "Title",
+          "default": "Free cancellation"
+        },
+        {
+          "type": "text",
+          "id": "text",
+          "label": "Detail",
+          "default": "Up to 24 hours before"
+        }
+      ]
+    }
+  ],
+  "max_blocks": 6,
+  "presets": [
+    {
+      "name": "Trust bar",
+      "blocks": [
+        {
+          "type": "item",
+          "settings": {
+            "icon": "star",
+            "title": "4.9 out of 5",
+            "text": "From Google and Tripadvisor reviews"
+          }
+        },
+        {
+          "type": "item",
+          "settings": {
+            "icon": "shield",
+            "title": "Free cancellation",
+            "text": "Up to 24 hours before"
+          }
+        },
+        {
+          "type": "item",
+          "settings": {
+            "icon": "users",
+            "title": "Small groups",
+            "text": "Room at the rail for everyone"
+          }
+        },
+        {
+          "type": "item",
+          "settings": {
+            "icon": "clock",
+            "title": "Local since 2009",
+            "text": "Family-run"
+          }
+        }
+      ]
+    }
+  ]
+}
+{% endschema %}

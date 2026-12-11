@@ -1,0 +1,13 @@
+{
+  "current": {
+    "heading_font": "Schibsted Grotesk",
+    "body_font": "Inter",
+    "heading_scale": 100,
+    "page_width": "1200",
+    "spacing_scale": 100,
+    "radius": 10,
+    "button_style": "filled",
+    "button_case": "normal",
+    "logo_width": 140
+  }
+}

@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+.data
+.git
+.env
+.env.*
+mockup
+docs
+infra/terraform
+apps
+**/test

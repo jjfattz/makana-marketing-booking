@@ -1,0 +1,24 @@
+{
+  "type": "header",
+  "name": "Header",
+  "sections": {
+    "announcement": {
+      "type": "announcement-bar",
+      "settings": {
+        "text": "Free cancellation up to 24 hours before every tour",
+        "link": "/tours"
+      }
+    },
+    "header": {
+      "type": "header",
+      "settings": {
+        "menu": "main-menu",
+        "button_label": "Book now"
+      }
+    }
+  },
+  "order": [
+    "announcement",
+    "header"
+  ]
+}

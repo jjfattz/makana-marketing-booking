@@ -1,0 +1,98 @@
+{%- assign where = tour.location.address | default: tour.location.name -%}
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width split">
+    <div class="map media--rounded"><span class="map__pin">{% render 'icon', name: 'pin' %}</span></div>
+    <div class="split__text stack">
+      {%- if section.settings.heading != blank %}<h2 class="section-title">{{ section.settings.heading | escape }}</h2>{% endif -%}
+      {%- if tour.location.name != blank %}<p class="strong">{{ tour.location.name | escape }}</p>{% endif -%}
+      {%- if tour.location.address != blank and tour.location.address != tour.location.name %}<p>{{ tour.location.address | escape }}</p>{% endif -%}
+      {%- if section.settings.show_notes and tour.location.notes != blank %}<p>{{ tour.location.notes | escape }}</p>{% endif -%}
+      {%- if where != blank -%}
+        <a class="button button--ghost" href="https://www.google.com/maps/search/?api=1&query={{ where | url_encode }}" target="_blank" rel="noopener">{{ 'meeting.directions' | t }}</a>
+      {%- endif -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Meeting point",
+  "category": "Tour pages",
+  "icon": "pin",
+  "description": "Where guests meet, with directions",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Where we meet"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_notes",
+      "label": "Show meeting notes",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "enabled_on": {
+    "templates": [
+      "tour"
+    ]
+  },
+  "presets": [
+    {
+      "name": "Meeting point"
+    }
+  ]
+}
+{% endschema %}

@@ -1,0 +1,211 @@
+{%- if section.settings.source == 'tour' and tour -%}
+  {%- assign images = tour.images -%}
+{%- endif -%}
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width">
+    {% render 'section-head', heading: section.settings.heading %}
+    <div class="gallery gallery--{{ section.settings.style }}" style="--cols: {{ section.settings.columns }}">
+      {%- if images -%}
+        {%- for image in images -%}
+          <div class="gallery__item media">{% render 'image', image: image, sizes: '(min-width: 990px) 25vw, 50vw' %}</div>
+        {%- endfor -%}
+      {%- elsif section.blocks.size > 0 -%}
+        {%- for block in section.blocks -%}
+          <figure class="gallery__item media" {{ block.makana_attributes }}>
+            {%- render 'image', image: block.settings.image, placeholder: block.settings.placeholder, sizes: '(min-width: 990px) 25vw, 50vw' -%}
+            {%- if block.settings.caption != blank %}<figcaption>{{ block.settings.caption | escape }}</figcaption>{% endif -%}
+          </figure>
+        {%- endfor -%}
+      {%- else -%}
+        {%- assign arts = 'sunset,reef,whale,island,kayak,ridge,fire' | split: ',' -%}
+        {%- for art in arts -%}<div class="gallery__item media">{{ art | placeholder_svg_tag }}</div>{%- endfor -%}
+      {%- endif -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Photo gallery",
+  "category": "Content",
+  "icon": "image",
+  "description": "A grid, mosaic or carousel of photos",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "From the deck"
+    },
+    {
+      "type": "select",
+      "id": "source",
+      "label": "Photos from",
+      "options": [
+        {
+          "value": "blocks",
+          "label": "Added here"
+        },
+        {
+          "value": "tour",
+          "label": "The tour's photos"
+        }
+      ],
+      "default": "blocks"
+    },
+    {
+      "type": "select",
+      "id": "style",
+      "label": "Style",
+      "options": [
+        {
+          "value": "grid",
+          "label": "Grid"
+        },
+        {
+          "value": "mosaic",
+          "label": "Mosaic"
+        },
+        {
+          "value": "carousel",
+          "label": "Carousel"
+        }
+      ],
+      "default": "mosaic"
+    },
+    {
+      "type": "select",
+      "id": "columns",
+      "label": "Columns",
+      "options": [
+        {
+          "value": "3",
+          "label": "3"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "5",
+          "label": "5"
+        }
+      ],
+      "default": "4"
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "blocks": [
+    {
+      "type": "image",
+      "name": "Photo",
+      "settings": [
+        {
+          "type": "image_picker",
+          "id": "image",
+          "label": "Photo"
+        },
+        {
+          "type": "select",
+          "id": "placeholder",
+          "label": "Placeholder art",
+          "options": [
+            {
+              "value": "sunset",
+              "label": "Sunset"
+            },
+            {
+              "value": "reef",
+              "label": "Reef"
+            },
+            {
+              "value": "ridge",
+              "label": "Ridge"
+            },
+            {
+              "value": "whale",
+              "label": "Whale"
+            },
+            {
+              "value": "island",
+              "label": "Island"
+            },
+            {
+              "value": "night",
+              "label": "Night"
+            },
+            {
+              "value": "fire",
+              "label": "Fire"
+            },
+            {
+              "value": "kayak",
+              "label": "Kayak"
+            }
+          ],
+          "default": "reef"
+        },
+        {
+          "type": "text",
+          "id": "caption",
+          "label": "Caption"
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Photo gallery"
+    }
+  ]
+}
+{% endschema %}

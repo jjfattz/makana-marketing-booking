@@ -1,0 +1,374 @@
+/** Makana HQ, for Makana staff: platform overview, access requests, accounts, domains and services, support, plans and the staff audit log. */
+import { Hono } from 'hono';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import {
+  AccessRequest,
+  Plan,
+  addDays,
+  dayIn,
+  fmtDate,
+  newId,
+  nowIso,
+  slugify,
+  z,
+  type Account,
+  type AccountSettings,
+  type AuditEntry,
+  type Member,
+  type Order,
+  type Site,
+  type SupportTicket,
+  type User
+} from '@makana/core';
+import type { Platform } from '@makana/platform';
+import { P, body, badRequest, conflict, forbidden, notFound, type Env } from '../lib.ts';
+import { addMember } from './account.ts';
+import { provisionAccount } from '../provision.ts';
+import { createSite } from '../sites.ts';
+import type { ThemeStore } from '../theme-store.ts';
+import { plansOf } from './settings.ts';
+import { metrics } from '../metrics.ts';
+
+const NewAccount = z.object({
+  name: z.string().trim().min(1).max(120),
+  handle: z.string().optional(),
+  kind: z.enum(['operator', 'reseller', 'both']).default('operator'),
+  ownerEmail: z.string().email(),
+  ownerName: z.string().max(120).default(''),
+  plan: z.string().default('starter'),
+  timezone: z.string().default('Pacific/Honolulu'),
+  invite: z.boolean().default(true),
+  siteHandle: z.string().optional()
+});
+
+/** Creates an account with its owner and starter content. Used by HQ and the seed script. */
+export async function createAccount(p: Platform, store: ThemeStore | null, b: z.input<typeof NewAccount>, by: string) {
+  const x = NewAccount.parse(b);
+  const handle = slugify(x.handle || x.name).slice(0, 40);
+  if (handle.length < 2) throw badRequest('Choose a longer handle');
+  const id = newId(12);
+  try {
+    await p.db.create(P.accountHandle(handle), { accountId: id });
+  } catch {
+    throw conflict(`The handle ${handle} is taken`);
+  }
+  const account: Account = { id, name: x.name, handle, kind: x.kind, status: 'active', plan: x.plan, timezone: x.timezone, currency: 'USD', locale: 'en-US', contactEmail: x.ownerEmail, createdAt: nowIso(), updatedAt: nowIso() };
+  await p.db.set(P.account(id), account);
+  await provisionAccount(p, id, x.name, x.ownerEmail);
+  const owner = await addMember(p, id, x.ownerEmail, x.ownerName, 'owner');
+  if (store && x.siteHandle) await createSite(p, store, account, { name: x.name, handle: x.siteHandle }, by).catch(() => undefined);
+  if (x.invite)
+    await p.mailer
+      .send({ to: owner.email, subject: `Your Makana account for ${x.name} is ready`, text: `Aloha${x.ownerName ? ` ${x.ownerName.split(' ')[0]}` : ''},\n\nYour Makana workspace for ${x.name} is ready. Sign in with this email address at ${p.config.dashboardUrl}. We'll email you a 6-digit code; there's no password.\n\nMahalo,\nMakana`, category: 'welcome' })
+      .catch(() => undefined);
+  return account;
+}
+
+export async function hqAudit(p: Platform, who: string, what: string) {
+  const id = `${Date.now().toString(36)}${newId(6)}`;
+  await p.db.set(P.hqAudit(id), { id, who, uid: '', what, ip: '', at: nowIso() });
+}
+
+/** Light checks on an access request. Website and email checks run for real; the registry check is left to staff. */
+export async function checkRequest(r: Pick<AccessRequest, 'website' | 'email' | 'phone'>) {
+  const site = r.website.replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
+  let website = false;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) && !isIP(site) && !/\.(example|internal|local|localhost|test)$/.test(site)) {
+    try {
+      // Only public addresses: never let a request form reach internal services.
+      const addrs = await lookup(site, { all: true });
+      if (addrs.length && addrs.every((x) => publicAddress(x.address))) {
+        const res = await fetch(`https://${site}`, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
+        website = res.status >= 300 && res.status < 400 ? true : res.ok && /tour|activit|book|adventure|charter|excursion|snorkel|cruise/i.test((await res.text()).slice(0, 200_000));
+      }
+    } catch {
+      website = false;
+    }
+  }
+  const domain = r.email.split('@')[1]?.toLowerCase() ?? '';
+  return { website, email: !!site && (domain === site || site.endsWith(`.${domain}`) || domain.endsWith(`.${site}`)), business: false, phone: /^\+?[\d\s().-]{10,}$/.test(r.phone) };
+}
+
+export function hqRoutes(p: Platform, store: ThemeStore) {
+  const r = new Hono<Env>();
+  r.use('*', async (c, next) => {
+    if (!c.get('user').staff) throw forbidden('Only Makana staff can use Makana HQ');
+    await next();
+  });
+  const me = (c: { get: (k: 'user') => User }) => c.get('user').name || c.get('user').email;
+
+  /** Totals across every account. */
+  async function accountStats() {
+    const accounts = await p.db.list<Account>('accounts');
+    const today = dayIn('Pacific/Honolulu');
+    const from = addDays(today, -29);
+    const plans = await plansOf(p);
+    return Promise.all(
+      accounts.map(async (a) => {
+        const [orders, sites, settings, members] = await Promise.all([
+          p.db.list<Order>(P.orders(a.id)),
+          p.db.list<Site>(P.sites(a.id)),
+          p.db.get<AccountSettings>(P.settings(a.id)),
+          p.db.list<Member>(P.members(a.id))
+        ]);
+        const recent = orders.filter((o) => o.createdAt.slice(0, 10) >= from && (o.status !== 'cancelled' || o.paid > 0));
+        const gmv = recent.reduce((s, o) => s + Math.max(0, o.paid - o.refunded), 0);
+        const plan = plans.find((x) => x.id === a.plan) ?? plans[0];
+        const owner = members.find((m) => m.role === 'owner');
+        const stripe = settings?.payments?.status ?? 'not-connected';
+        const live = sites.filter((s) => s.status === 'live').length;
+        return {
+          id: a.id,
+          name: a.name,
+          handle: a.handle,
+          kind: a.kind,
+          plan: plan.id,
+          planName: plan.name,
+          status: a.status === 'suspended' ? 'Suspended' : stripe === 'restricted' ? 'Attention' : stripe !== 'enabled' || (!live && !orders.length && a.kind === 'operator') ? 'Onboarding' : 'Active',
+          stripe: stripe === 'enabled' ? 'Enabled' : stripe === 'restricted' ? 'Restricted' : stripe === 'pending' ? 'Pending' : 'Not connected',
+          sites: sites.length,
+          liveSites: live,
+          owner: owner?.name || owner?.email || '',
+          ownerEmail: owner?.email ?? '',
+          since: a.createdAt,
+          gmv,
+          fees: Math.round((gmv * plan.feePct) / 100),
+          orders30: recent.length,
+          monthly: plan.monthly,
+          weekly: Array.from({ length: 12 }, (_, i) => {
+            const start = addDays(today, -7 * (11 - i) - 6);
+            const end = addDays(start, 6);
+            return orders.filter((o) => o.createdAt.slice(0, 10) >= start && o.createdAt.slice(0, 10) <= end).reduce((s, o) => s + Math.max(0, o.paid - o.refunded), 0);
+          })
+        };
+      })
+    );
+  }
+
+  r.get('/hq/overview', async (c) => {
+    const [stats, requests, tickets, domains] = await Promise.all([accountStats(), p.db.list<AccessRequest>(P.requests()), p.db.list<SupportTicket>(P.tickets()), domainList()]);
+    const today = dayIn('Pacific/Honolulu');
+    const weeks = Array.from({ length: 12 }, (_, i) => {
+      const start = addDays(today, -7 * (11 - i) - 6);
+      return { label: `Week of ${fmtDate(start)}`, short: fmtDate(start), v: stats.reduce((s, a) => s + a.weekly[i], 0), partial: i === 11 };
+    });
+    const open = requests.filter((x) => ['new', 'review', 'info'].includes(x.status));
+    const since90 = addDays(today, -89);
+    const recentReq = requests.filter((x) => x.createdAt.slice(0, 10) >= since90);
+    const funnel = [
+      ['Requested', recentReq.length],
+      ['Approved', recentReq.filter((x) => x.status === 'approved').length],
+      ['Stripe connected', stats.filter((a) => a.since.slice(0, 10) >= since90 && a.stripe === 'Enabled').length],
+      ['First site live', stats.filter((a) => a.since.slice(0, 10) >= since90 && a.liveSites > 0).length],
+      ['Site on own domain', 0]
+    ];
+    return c.json({
+      accounts: stats.length,
+      active: stats.filter((a) => a.status === 'Active').length,
+      gmv: stats.reduce((s, a) => s + a.gmv, 0),
+      fees: stats.reduce((s, a) => s + a.fees, 0),
+      mrr: stats.filter((a) => a.status !== 'Suspended').reduce((s, a) => s + a.monthly, 0),
+      liveSites: stats.reduce((s, a) => s + a.liveSites, 0),
+      certProblems: domains.filter((d) => d.status === 'error'),
+      weeks,
+      funnel,
+      byPlan: Object.entries(stats.reduce<Record<string, number>>((m, a) => ((m[a.planName] = (m[a.planName] ?? 0) + 1), m), {})),
+      byKind: { operator: stats.filter((a) => a.kind === 'operator').length, reseller: stats.filter((a) => a.kind === 'reseller').length, both: stats.filter((a) => a.kind === 'both').length },
+      attention: [
+        ...stats.filter((a) => a.stripe === 'Restricted').map((a) => ({ ic: 'card', tone: 'danger', title: `Stripe restricted · ${a.name}`, sub: 'Payouts paused', href: `/hq/accounts?open=${a.id}` })),
+        ...domains.filter((d) => d.status === 'error').map((d) => ({ ic: 'lock', tone: 'danger', title: `Certificate failed · ${d.host}`, sub: d.account, href: '/hq/infra' })),
+        ...(open.length ? [{ ic: 'inbox', tone: 'info', title: `${open.length} access request${open.length === 1 ? '' : 's'} waiting`, sub: `Oldest: ${ageText(open.map((x) => x.createdAt).sort()[0])}`, href: '/hq/requests' }] : []),
+        ...tickets.filter((t) => t.status === 'open' && (t.priority === 'high' || t.priority === 'urgent')).map((t) => ({ ic: 'lifebuoy', tone: 'warn', title: `${t.id} · ${t.subject}`, sub: t.accountName, href: `/hq/support?open=${t.id}` }))
+      ],
+      openRequests: open.length,
+      services: services()
+    });
+  });
+
+  r.get('/hq/nav', async (c) => {
+    const [reqs, tickets] = await Promise.all([p.db.list<AccessRequest>(P.requests()), p.db.list<SupportTicket>(P.tickets())]);
+    return c.json({ requests: reqs.filter((x) => x.status === 'new' || x.status === 'review' || x.status === 'info').length, tickets: tickets.filter((t) => t.status === 'open').length });
+  });
+
+  /* ---------- access requests ---------- */
+
+  r.get('/hq/requests', async (c) => c.json((await p.db.list<AccessRequest>(P.requests())).sort((x, y) => y.createdAt.localeCompare(x.createdAt))));
+  r.patch('/hq/requests/:id', async (c) => {
+    const b = await body(c, z.object({ status: z.enum(['new', 'review', 'info', 'approved', 'declined']).optional(), note: z.string().max(2000).optional(), checks: AccessRequest.shape.checks.optional() }));
+    const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
+    if (!cur) throw notFound('Request not found');
+    const next = { ...cur, ...b, updatedAt: nowIso() };
+    await p.db.set(P.request(cur.id), next);
+    return c.json(next);
+  });
+  r.post('/hq/requests/:id/ask', async (c) => {
+    const b = await body(c, z.object({ message: z.string().trim().min(1).max(4000) }));
+    const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
+    if (!cur) throw notFound('Request not found');
+    await p.mailer.send({ to: cur.email, subject: 'A question about your Makana request', text: `${b.message}\n\nReply to this email and we'll pick it up.\n\nMakana`, category: 'request-info' });
+    await p.db.set(P.request(cur.id), { ...cur, status: 'info', updatedAt: nowIso() });
+    await hqAudit(p, me(c), `Asked ${cur.business} for more information`);
+    return c.json({ ok: true });
+  });
+  r.post('/hq/requests/:id/decline', async (c) => {
+    const b = await body(c, z.object({ reason: z.string().max(300).default(''), email: z.boolean().default(true) }));
+    const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
+    if (!cur) throw notFound('Request not found');
+    if (b.email) await p.mailer.send({ to: cur.email, subject: 'Your Makana request', text: `Aloha ${cur.name.split(' ')[0]},\n\nThanks for your interest in Makana. We're not able to open an account for ${cur.business} right now.${b.reason ? `\n\n${b.reason}` : ''}\n\nMakana`, category: 'request-declined' });
+    await p.db.set(P.request(cur.id), { ...cur, status: 'declined', note: [cur.note, b.reason].filter(Boolean).join('\n'), updatedAt: nowIso() });
+    await hqAudit(p, me(c), `Declined request · ${cur.business}${b.reason ? ` · ${b.reason}` : ''}`);
+    return c.json({ ok: true });
+  });
+  r.post('/hq/requests/:id/approve', async (c) => {
+    const b = await body(c, z.object({ plan: z.string().default('growth'), siteHandle: z.string().trim().min(2).max(40), note: z.string().max(2000).default('') }));
+    const cur = await p.db.get<AccessRequest>(P.request(c.req.param('id')));
+    if (!cur) throw notFound('Request not found');
+    if (cur.status === 'approved') throw badRequest('Already approved');
+    const account = await createAccount(p, store, { name: cur.business, kind: cur.type, ownerEmail: cur.email, ownerName: cur.name, plan: b.plan, siteHandle: slugify(b.siteHandle) }, me(c));
+    await p.db.set(P.request(cur.id), { ...cur, status: 'approved', accountId: account.id, note: [cur.note, b.note].filter(Boolean).join('\n'), updatedAt: nowIso() });
+    await hqAudit(p, me(c), `Approved ${cur.business} · plan ${b.plan}`);
+    return c.json({ account, steps: ['Workspace created', 'Payments ready to connect', `Free address ${slugify(b.siteHandle)}.${p.config.siteDomain}`, 'Starter content loaded', `Sign-in email sent to ${cur.email}`] });
+  });
+
+  /* ---------- accounts ---------- */
+
+  r.get('/hq/accounts', async (c) => c.json((await accountStats()).sort((x, y) => x.name.localeCompare(y.name))));
+  r.post('/hq/accounts', async (c) => {
+    const account = await createAccount(p, store, await c.req.json(), me(c));
+    await hqAudit(p, me(c), `Created account ${account.name} · plan ${account.plan}`);
+    return c.json(account, 201);
+  });
+  r.patch('/hq/accounts/:id', async (c) => {
+    const b = await body(c, z.object({ plan: z.string().optional(), status: z.enum(['active', 'suspended']).optional(), note: z.string().max(400).default('') }));
+    const a = await p.db.get<Account>(P.account(c.req.param('id')));
+    if (!a) throw notFound('Account not found');
+    if (b.plan && !(await plansOf(p)).some((x) => x.id === b.plan)) throw badRequest('Unknown plan');
+    const next = { ...a, ...(b.plan ? { plan: b.plan } : {}), ...(b.status ? { status: b.status } : {}), updatedAt: nowIso() };
+    await p.db.set(P.account(a.id), next);
+    await hqAudit(p, me(c), `${b.status === 'suspended' ? 'Suspended' : b.status === 'active' ? 'Reactivated' : 'Changed plan'} · ${a.name}${b.plan ? ` ${a.plan} → ${b.plan}` : ''}${b.note ? ` · ${b.note}` : ''}`);
+    return c.json(next);
+  });
+  r.post('/hq/accounts/:id/invite', async (c) => {
+    const a = await p.db.get<Account>(P.account(c.req.param('id')));
+    if (!a) throw notFound('Account not found');
+    const owner = (await p.db.list<Member>(P.members(a.id))).find((m) => m.role === 'owner');
+    if (!owner) throw badRequest('This account has no owner');
+    await p.mailer.send({ to: owner.email, subject: `Sign in to ${a.name} on Makana`, text: `Sign in with this email address at ${p.config.dashboardUrl}. We'll email you a code; there's no password.`, category: 'team-invite' });
+    await hqAudit(p, me(c), `Resent owner invite · ${a.name}`);
+    return c.json({ ok: true });
+  });
+  /** Logs a support session; the dashboard calls this when staff open an account they're not on. */
+  r.post('/hq/accounts/:id/support', async (c) => {
+    const a = await p.db.get<Account>(P.account(c.req.param('id')));
+    if (!a) throw notFound('Account not found');
+    const id = `${Date.now().toString(36)}${newId(6)}`;
+    await p.db.set(P.audit(a.id, id), { id, who: `${me(c)} (Makana support)`, uid: c.get('user').id, what: 'Viewed account in support mode', ip: '', at: nowIso() } satisfies AuditEntry);
+    await hqAudit(p, me(c), `Support mode · ${a.name} · started`);
+    return c.json({ ok: true });
+  });
+
+  /* ---------- domains and services ---------- */
+
+  async function domainList() {
+    const accounts = await p.db.list<Account>('accounts');
+    const out: { host: string; account: string; accountId: string; site: string; status: string; managed: boolean }[] = [];
+    for (const a of accounts) for (const s of await p.db.list<Site>(P.sites(a.id))) for (const d of s.domains) out.push({ host: d.host, account: a.name, accountId: a.id, site: s.name, status: d.status, managed: d.managed });
+    return out;
+  }
+  function services() {
+    const m = metrics.summary();
+    const cfg = (ok: boolean, label: string) => ({ ok, label });
+    return [
+      { n: 'api', k: 'Cloud Run', p95: m.p95, err: m.errorRate, inst: m.count ? `${m.count} requests` : '—', ok: m.errorRate < 1 },
+      { n: 'database', k: p.config.env === 'prod' ? 'Firestore' : 'Local file store', p95: 0, err: 0, inst: '—', ok: true },
+      { n: 'email', k: 'SendGrid', ...cfg(p.config.env !== 'prod' || !!process.env.SENDGRID_API_KEY, ''), p95: 0, err: 0, inst: p.config.env === 'prod' ? (process.env.SENDGRID_API_KEY ? 'configured' : 'not configured') : 'console (local)' },
+      { n: 'texts', k: 'Twilio', ok: p.config.env !== 'prod' || !!process.env.TWILIO_ACCOUNT_SID, p95: 0, err: 0, inst: p.config.env === 'prod' ? (process.env.TWILIO_ACCOUNT_SID ? 'configured' : 'not configured') : 'console (local)' },
+      { n: 'payments', k: 'Stripe', ok: p.payments.kind === 'fake' || !!process.env.STRIPE_SECRET_KEY, p95: 0, err: 0, inst: p.payments.kind === 'fake' ? 'test cards (local)' : 'live' }
+    ];
+  }
+  r.get('/hq/domains', async (c) => c.json(await domainList()));
+  r.get('/hq/services', (c) => c.json(services()));
+
+  /* ---------- support ---------- */
+
+  r.get('/hq/tickets', async (c) => c.json((await p.db.list<SupportTicket>(P.tickets())).sort((x, y) => y.number - x.number)));
+  r.post('/hq/tickets', async (c) => {
+    const b = await body(c, z.object({ accountId: z.string(), subject: z.string().trim().min(1).max(200), priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'), assignee: z.string().max(120).default(''), details: z.string().max(10000).default(''), email: z.boolean().default(true) }));
+    const a = await p.db.get<Account>(P.account(b.accountId));
+    if (!a) throw notFound('Account not found');
+    const n = (await p.db.transaction(async (tx) => {
+      const cur = await tx.get<{ next: number }>(P.hqCounter('tickets'));
+      const v = cur?.next ?? 2300;
+      tx.set(P.hqCounter('tickets'), { next: v + 1 });
+      return v;
+    })) as number;
+    const at = nowIso();
+    const t: SupportTicket = { id: `S-${n}`, number: n, subject: b.subject, accountId: a.id, accountName: a.name, priority: b.priority, status: 'open', assignee: b.assignee, messages: b.details ? [{ by: me(c), text: b.details, at, internal: false }] : [], createdAt: at, updatedAt: at };
+    await p.db.set(P.ticket(t.id), t);
+    if (b.email && a.contactEmail) await p.mailer.send({ to: a.contactEmail, subject: `[${t.id}] ${t.subject}`, text: b.details || t.subject, category: 'support' }).catch(() => undefined);
+    return c.json(t, 201);
+  });
+  r.patch('/hq/tickets/:id', async (c) => {
+    const b = await body(c, z.object({ status: z.enum(['open', 'waiting', 'solved']).optional(), assignee: z.string().max(120).optional(), priority: z.enum(['low', 'normal', 'high', 'urgent']).optional() }));
+    const t = await p.db.get<SupportTicket>(P.ticket(c.req.param('id')));
+    if (!t) throw notFound('Ticket not found');
+    const next = { ...t, ...b, updatedAt: nowIso() };
+    await p.db.set(P.ticket(t.id), next);
+    return c.json(next);
+  });
+  r.post('/hq/tickets/:id/reply', async (c) => {
+    const b = await body(c, z.object({ text: z.string().trim().min(1).max(10000) }));
+    const t = await p.db.get<SupportTicket>(P.ticket(c.req.param('id')));
+    if (!t) throw notFound('Ticket not found');
+    const internal = b.text.startsWith('/note');
+    const text = internal ? b.text.replace(/^\/note\s*/, '') : b.text;
+    const at = nowIso();
+    const next: SupportTicket = { ...t, messages: [...t.messages, { by: me(c), text, at, internal }], status: internal ? t.status : 'waiting', updatedAt: at };
+    await p.db.set(P.ticket(t.id), next);
+    if (!internal) {
+      const a = await p.db.get<Account>(P.account(t.accountId));
+      if (a?.contactEmail) await p.mailer.send({ to: a.contactEmail, subject: `Re: [${t.id}] ${t.subject}`, text, category: 'support' }).catch(() => undefined);
+    }
+    return c.json(next);
+  });
+
+  /* ---------- plans and the audit log ---------- */
+
+  r.get('/hq/plans', async (c) => {
+    const [plans, stats, cfg] = await Promise.all([plansOf(p), accountStats(), p.db.get<Record<string, unknown>>('hqConfig/fees')]);
+    return c.json({ plans: plans.map((x) => ({ ...x, accounts: stats.filter((a) => a.plan === x.id).length })), rules: { resale: true, refundFee: true, minFee: false, ...(cfg ?? {}) } });
+  });
+  r.put('/hq/plans/:id', async (c) => {
+    const b = await body(c, Plan.omit({ accounts: true }));
+    if (b.id !== c.req.param('id')) throw badRequest('Plan id mismatch');
+    const plans = await plansOf(p);
+    for (const x of plans) if (!(await p.db.get(P.plan(x.id)))) await p.db.set(P.plan(x.id), x);
+    await p.db.set(P.plan(b.id), { ...b, accounts: 0 });
+    await hqAudit(p, me(c), `Saved plan ${b.name}`);
+    return c.json(b);
+  });
+  r.put('/hq/fee-rules', async (c) => {
+    const b = await body(c, z.object({ resale: z.boolean(), refundFee: z.boolean(), minFee: z.boolean() }));
+    await p.db.set('hqConfig/fees', b);
+    return c.json(b);
+  });
+  r.get('/hq/audit', async (c) => c.json(await p.db.list<AuditEntry>(P.hqAudits(), { orderBy: ['at', 'desc'], limit: 500 })));
+
+  return r;
+}
+
+function publicAddress(ip: string) {
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split('.').map(Number) as [number, number];
+    return !(a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224);
+  }
+  const x = ip.toLowerCase();
+  return !(x === '::1' || x === '::' || x.startsWith('fc') || x.startsWith('fd') || x.startsWith('fe80') || x.startsWith('::ffff:'));
+}
+
+function ageText(iso?: string) {
+  if (!iso) return '';
+  const m = (Date.now() - Date.parse(iso)) / 6e4;
+  return m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${Math.round(m / 60)} hr` : `${Math.round(m / 1440)} d`;
+}

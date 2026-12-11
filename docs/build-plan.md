@@ -1,0 +1,127 @@
+# Makana: build plan
+
+The real product, built from the mockup in `mockup/` and the decisions in `docs/product-notes.md`. The template language is Liquid.
+**The goal for the dashboard is a faithful port of the mockup**: same markup, class names, wording and layout, filled with
+real data. Where a mockup feature isn't real yet, the product says so ("planned") instead of pretending.
+
+## Repository
+
+| Folder | What it is | Runs on |
+|---|---|---|
+| `packages/core` | Domain types and validation (accounts, roles, tours, orders, bookings, settings, sites, themes), pricing and tax maths, sample tours | everywhere (only `@makana/core/calc` and `@makana/core/roles` are safe in the browser) |
+| `packages/platform` | Adapters for Firestore, Cloud Storage, SendGrid, Stripe, Twilio and sign-in tokens, each with a local version for development and tests | services |
+| `packages/themes` | The Liquid theme engine, theme check, publishing, and **Harbor**, the default theme | services |
+| `services/auth` | Email one-time codes (SendGrid) and Firebase custom tokens | Cloud Run behind API Gateway |
+| `services/api` | The dashboard API, guest payment and booking pages (`/pay/*`, `/b/*`), scheduled jobs (`jobs.ts`), webhooks (`webhooks.ts`) | Cloud Run behind API Gateway |
+| `services/edge` | Serves published customer sites by host name from Cloud Storage | Cloud Run behind the load balancer and Cloud CDN |
+| `apps/dashboard` | The admin dashboard (React + Vite), built to static files for a bucket | Cloud Storage behind the load balancer |
+| `infra/` | Terraform, the service Dockerfile and the deploy guide for Google Cloud | |
+| `scripts/` | `dev.ts` (everything locally on one port, plus the job runner), `seed.ts` (sample business), `make-staff.ts`, `compare/` (mockup screenshots) | your machine |
+
+TypeScript throughout. Services run their `.ts` files directly on Node 24 (type stripping, so only erasable syntax;
+relative imports end in `.ts`). Locally everything runs in one process with an in-memory database saved to `.data/`.
+
+## Status (2026-12-10)
+
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (46 tests).
+
+| Area | State |
+|---|---|
+| Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
+| Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
+| Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). Needs a fresh side-by-side check against the mockup |
+| Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
+| Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
+| Partners & resale (resellers, suppliers, commissions, payouts) | Built for partners inside one account. The cross-account network directory is planned |
+| Promotions (promo codes, automatic discounts, gift cards), Reports, Notifications | Built as management screens. **Discounts are not applied to orders yet** (see below) |
+| Settings: business, profile, team & roles, email & SMS, payments, taxes & fees, notification rules, policies & waivers, developers & API, plan, audit log | Built and compared with the mockup section by section |
+| Guest emails and texts | Templates with real variables (guests, meeting point, check-in time, signed "manage booking" link to `/b/:token`) |
+| Scheduled jobs (`services/api/src/jobs.ts`) | 24 h and 2 h reminders, thank-you emails, expired payment-link alerts, daily summaries, webhook retries. Cloud Scheduler every 5 min in production; every minute in `npm run dev` |
+| Alerts | Per-teammate rules for dashboard, email and text (quiet hours respected). Raised for: new booking, booking over $500, cancellation/refund, departure 90% full, payment link expired, website publish failed |
+| Taxes | Rates can apply to all tours or only chosen tours (those tours use their own rate instead); mixed orders tax each line at its own rate |
+| Onboarding | Request access form, welcome checklist |
+| Makana HQ | **Only the Accounts page is built** (`apps/dashboard/src/pages/Hq.tsx`) |
+| Deployment | `infra/` validated, never applied. Includes the Cloud Scheduler job and gateway routes for `/pay/*` and `/b/*` |
+
+## What's left, in order
+
+Work through these top to bottom. For each dashboard page: screenshot it next to the mockup (below), port the mockup's
+markup, seed whatever data makes it look right, and keep the honesty rule.
+
+1. **Finish webhooks** (half done). `services/api/src/webhooks.ts` has signed sends, private-address blocking,
+   retries (driven by `retryDue` in the job runner) and 7-day success rates, and `GET /webhooks` returns
+   `success7`, `sent7` and `retrying`. Still to do:
+   - call `emit()` for `order.created`, `order.paid`, `order.refunded`, `order.cancelled` (in `placeOrder`, `markPaid`,
+     `refundOrder`, `cancelBookings`), `booking.created`, `booking.updated` (`reschedule`), `booking.checked_in`
+     (`checkIn`), `customer.created` (`findOrCreateCustomer`) and `availability.changed` (`PUT /sessions`,
+     `POST /sessions/cancel` in `routes/sell.ts`);
+   - a test that swaps `transport.send`, checks the signature, a retry after a 503 and the success rate (`settle()` waits
+     for first sends);
+   - seed: two weeks of `stats` for the two sample endpoints (mockup: 99.9% healthy, 96.2% retrying) and one retrying
+     delivery for the Zapier one;
+   - Settings → Developers: "Success, 7 d" column instead of "Last delivery", status Healthy / Retrying / Failing,
+     a Copy button on the example, and keys shown as `sk_test_••••••••3Asz`.
+2. **Apply discounts to orders.** Promo codes, automatic discounts and gift cards are managed in Promotions, but
+   `placeOrder`/`quote` never apply them (`totalsOf` already takes a discount). Add a promo field to the POS and the
+   guest checkout, apply automatic discounts, redeem gift cards, and count uses.
+3. **Compare and fix the remaining dashboard pages against the mockup:** Overview (`R.home`, `mockup/assets/pages-core.js`),
+   Orders and the order page and POS (`pages-sell.js`; POS supports `?into=` and `?tour=`), Categories (`pages-catalog.js`),
+   Websites, the site page and the editor (`pages-sites.js`, `pages-builder.js`), Login, and re-check Partners and Reports
+   with the current seed.
+4. **Makana HQ pages** (`mockup/assets/pages-hq.js`): platform overview, access requests, domains & services, support,
+   plans & fees, audit log. The API already has some of this (`routes/hq.ts`, e.g. `/hq/domains`).
+5. **Guest booking on customer websites** (milestone 2). Themes already render `<makana-book tour="…">`, but there is
+   no web component and no public availability or checkout API yet. Build `<makana-calendar>`/`<makana-book>`, public
+   routes for sessions and quotes, a hold, and checkout with Stripe Elements, then confirmation through the same
+   `placeOrder` path.
+6. **Stripe Connect for real.** Locally "Connect Stripe" fakes a test account; production refuses. Build Express
+   onboarding (account links), destination charges with the Makana fee, and payout webhooks (which would also raise
+   the "Payout sent" alert).
+7. **Custom domains**: DNS checks, Certificate Manager and the "Domain or SSL problem" alert (milestone 4).
+8. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
+   from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
+   policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
+9. **Docs and deploy**: keep this file current; deploy only when the user asks.
+
+## Comparing with the mockup
+
+```sh
+npm run dev   # with the sample data from npm run seed
+SHOTS='[["dash-orders","dash:/orders"],["mock-orders","mock:#orders"]]' node scripts/compare/cdp.mjs scripts/compare/shoot.mjs
+```
+
+Pictures land in `.compare/` (ignored). Use `true` as the fourth item for a full-page shot. Needs Google Chrome (set
+`CHROME` if it isn't at the macOS default path). Mockup routes are the `R.<name>` keys in `mockup/assets/pages-*.js`.
+
+## Conventions
+
+- Money is in cents; tax rates are fractions (`0.04712`); fee `amount` is cents, or a plain percent when `per` is `pct`.
+- Days are `YYYY-MM-DD` in the account's time zone (Pacific/Honolulu for the sample). Order numbers start at #1001.
+- `PATCH /settings` merges one level deep: send whole nested sections (`payments`, `taxes`, `policies`).
+- The dashboard must not import values from `@makana/core` (it pulls in `node:crypto`); use `import type`, or values
+  from `@makana/core/calc` and `@makana/core/roles`.
+- Mockup CSS is ported verbatim into `apps/dashboard/src/app.css`; dashboard-only additions go in `dashboard.css`.
+- One light visual style only: no dark mode and no system-theme switching.
+- The seed (`scripts/seed.ts`) is the place to add data that makes a page look like the mockup. `npm run seed -- --reset`
+  starts over; stop `npm run dev` first.
+
+## Decisions made for the build
+
+- **Hono** for the HTTP services: small, fast, typed, and the same code runs on Cloud Run or locally.
+- **Zod** validates every request body against the domain schemas in `packages/core`.
+- **One small document-store interface** with a Firestore version (production) and an in-memory version (development and tests). Paths mirror Firestore: `accounts/{id}/tours/{id}`.
+- **Theme files**: base themes are read-only file sets in Cloud Storage. A business's edits are per-file overrides on top, indexed on the theme document, so updates can tell which files were customized.
+- **Template JSON follows Shopify's format** (`sections`, `order`, `blocks`, `block_order`, `disabled`), so theme developers can bring what they know.
+- **Liquid limits**: render time, parse size and memory limits, and own-property-only lookups, so a customer's template can't slow down or reach outside its data.
+- **React** for the dashboard, reusing the mockup's stylesheet and class names so the product looks like the mockup the team approved.
+- **The editor preview is sandboxed.** The visual editor renders pages through the API and shows them in an iframe without same-origin access, so a theme's JavaScript can't read the dashboard's sign-in. Clicks in the preview and selections in the editor travel by `postMessage`.
+- **Saves are guarded by a theme revision number.** Every save sends the revision it started from; if someone else saved in between, the save is refused (409) instead of overwriting their work.
+- **Upload limits follow Cloud Run's 32 MB request limit**: theme .zip files up to 30 MB, photos up to 20 MB, single theme files up to 4 MB.
+- **API Gateway forwards the caller's token in `X-Forwarded-Authorization`**, which the API reads first.
+- **API keys** are hashed (SHA-256) and found through an index document; a read key acts as an Accountant, a write key as a Sales rep, and a key can only reach its own account.
+- **Scheduled work runs in the API**, triggered by Cloud Scheduler with an OIDC identity on a route the gateway never forwards. Each step records what it did before sending (`booking.sent`, `payLink.expiredNoticeAt`, `accounts/{a}/jobs/daily-{day}`), so repeats are harmless.
+- **Guest "manage booking" links** are HMAC-signed tokens (key derived from `PREVIEW_SECRET`) valid for 400 days; no guest account or sign-in.
+- **Per-tour tax rates replace, not add to, the general rates** for those tours. An order stores one `taxRate`; a line stores its own only when it differs.
+- **Alerts** are stored once per account with the events they belong to; each teammate's dashboard hides events they turned off, and email/text go out per teammate.
+- **Webhooks** never wait on the endpoint during a sale: the first send runs in the background, and the job runner retries anything unfinished after 1 min, 5 min, 30 min, 2 h and 8 h.
+- **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

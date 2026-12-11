@@ -1,0 +1,162 @@
+{%- if section.settings.source == 'tour' and tour -%}
+  {%- assign items = tour.faq -%}
+{%- endif -%}
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width">
+    {% render 'section-head', heading: section.settings.heading %}
+    <div class="faq">
+      {%- if items -%}
+        {%- for item in items -%}
+          <details class="faq__item"{% if forloop.first and section.settings.open_first %} open{% endif %}>
+            <summary>{{ item.question | escape }}</summary>
+            <div class="faq__answer rte"><p>{{ item.answer | escape | newline_to_br }}</p></div>
+          </details>
+        {%- endfor -%}
+      {%- else -%}
+        {%- for block in section.blocks -%}
+          <details class="faq__item" {{ block.makana_attributes }}{% if forloop.first and section.settings.open_first %} open{% endif %}>
+            <summary>{{ block.settings.question | escape }}</summary>
+            <div class="faq__answer rte">{{ block.settings.answer }}</div>
+          </details>
+        {%- endfor -%}
+      {%- endif -%}
+    </div>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "FAQ",
+  "category": "Content",
+  "icon": "help",
+  "description": "Questions that open to show the answer",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Questions, answered"
+    },
+    {
+      "type": "select",
+      "id": "source",
+      "label": "Questions from",
+      "options": [
+        {
+          "value": "blocks",
+          "label": "Written here"
+        },
+        {
+          "value": "tour",
+          "label": "The tour's FAQ"
+        }
+      ],
+      "default": "blocks"
+    },
+    {
+      "type": "checkbox",
+      "id": "open_first",
+      "label": "Open the first question",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "blocks": [
+    {
+      "type": "question",
+      "name": "Question",
+      "settings": [
+        {
+          "type": "text",
+          "id": "question",
+          "label": "Question",
+          "default": "What should I bring?"
+        },
+        {
+          "type": "richtext",
+          "id": "answer",
+          "label": "Answer",
+          "default": "<p>Sunscreen, a towel and a light jacket.</p>"
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "FAQ",
+      "blocks": [
+        {
+          "type": "question",
+          "settings": {
+            "question": "What should I bring?",
+            "answer": "<p>Sunscreen, a towel and a light jacket for the ride back. We have snorkel gear in every size.</p>"
+          }
+        },
+        {
+          "type": "question",
+          "settings": {
+            "question": "What if the weather is bad?",
+            "answer": "<p>We only cancel for unsafe conditions, and you get a full refund or a free rebooking.</p>"
+          }
+        },
+        {
+          "type": "question",
+          "settings": {
+            "question": "Can kids come?",
+            "answer": "<p>Children 3 and up are welcome on every boat tour.</p>"
+          }
+        }
+      ]
+    }
+  ]
+}
+{% endschema %}

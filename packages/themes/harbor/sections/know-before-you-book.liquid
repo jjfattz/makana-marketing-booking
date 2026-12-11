@@ -1,0 +1,107 @@
+{%- if tour.know_before.size > 0 or request.design_mode -%}
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width">
+    {% render 'section-head', heading: section.settings.heading %}
+    {%- if tour.know_before.size > 0 -%}
+      <ul class="check-list{% if section.settings.columns == '2' %} check-list--two{% endif %}">
+        {%- for item in tour.know_before %}<li>{% render 'icon', name: 'check' %}<span>{{ item | escape }}</span></li>{% endfor -%}
+      </ul>
+    {%- else -%}
+      <p class="empty">Add “Know before you book” notes to this tour and they’ll show here.</p>
+    {%- endif -%}
+  </div>
+</div>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Know before you book",
+  "category": "Tour pages",
+  "icon": "listcheck",
+  "description": "The tour's list of things to know",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Know before you book"
+    },
+    {
+      "type": "select",
+      "id": "columns",
+      "label": "Layout",
+      "options": [
+        {
+          "value": "1",
+          "label": "One column"
+        },
+        {
+          "value": "2",
+          "label": "Two columns"
+        }
+      ],
+      "default": "2"
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "enabled_on": {
+    "templates": [
+      "tour"
+    ]
+  },
+  "presets": [
+    {
+      "name": "Know before you book"
+    }
+  ]
+}
+{% endschema %}

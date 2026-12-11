@@ -1,0 +1,54 @@
+variable "project_id" {
+  description = "Google Cloud project to deploy into."
+  type        = string
+}
+
+variable "region" {
+  description = "Region for Cloud Run, API Gateway, buckets and Artifact Registry."
+  type        = string
+  default     = "us-west1"
+}
+
+variable "firestore_location" {
+  description = "Firestore location. nam5 is the US multi-region."
+  type        = string
+  default     = "nam5"
+}
+
+variable "app_domain" {
+  description = "Where the dashboard is served, e.g. app.makana.example."
+  type        = string
+}
+
+variable "api_domain" {
+  description = "Where the API and sign-in service are served, e.g. api.makana.example."
+  type        = string
+}
+
+variable "site_domain" {
+  description = "Free customer site addresses are <handle>.<site_domain>."
+  type        = string
+  default     = "makana.site"
+}
+
+variable "image_tag" {
+  description = "Tag of the api, auth and edge images in Artifact Registry (e.g. the git commit)."
+  type        = string
+}
+
+variable "mail_from" {
+  description = "Sender address for sign-in codes and invitations. Must be a verified sender in SendGrid."
+  type        = string
+}
+
+variable "sendgrid_signin_template" {
+  description = "Optional SendGrid dynamic template id for sign-in codes."
+  type        = string
+  default     = ""
+}
+
+variable "trusted_proxy_hops" {
+  description = "How many X-Forwarded-For entries our own proxies append (see clientIp in packages/platform). Check the header on the first deploy and adjust."
+  type        = number
+  default     = 1
+}

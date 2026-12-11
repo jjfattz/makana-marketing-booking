@@ -1,0 +1,43 @@
+{
+  "sections": {
+    "hero": {
+      "type": "tour-hero"
+    },
+    "booking": {
+      "type": "tour-booking"
+    },
+    "know": {
+      "type": "know-before-you-book"
+    },
+    "photos": {
+      "type": "gallery",
+      "settings": {
+        "heading": "Photos from this tour",
+        "source": "tour",
+        "style": "grid"
+      }
+    },
+    "faq": {
+      "type": "faq",
+      "settings": {
+        "heading": "Questions about this tour",
+        "source": "tour"
+      }
+    },
+    "meet": {
+      "type": "meeting-point"
+    },
+    "related": {
+      "type": "related-tours"
+    }
+  },
+  "order": [
+    "hero",
+    "booking",
+    "know",
+    "photos",
+    "faq",
+    "meet",
+    "related"
+  ]
+}

@@ -1,0 +1,337 @@
+import { z } from 'zod';
+import { ROLES } from './roles.ts';
+import { BookingRules, Closure, Pickup, PricingRule, Question, ResaleSettings, Schedule, Ticket, TourPolicies } from './booking.ts';
+
+/* ---------- shared pieces ---------- */
+
+const text = (max = 200) => z.string().trim().max(max);
+export const slugString = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and hyphens');
+export const handleString = z
+  .string()
+  .trim()
+  .min(2)
+  .max(40)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and hyphens');
+/** A site path such as "/about" or "/policies/privacy". */
+export const sitePath = z
+  .string()
+  .trim()
+  .max(200)
+  .regex(/^\/(?:[a-z0-9._~-]+(?:\/[a-z0-9._~-]+)*)?$/, 'Paths start with / and use lowercase letters, numbers and hyphens');
+const isoDate = z.string();
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour time, like 17:15');
+
+export const ImageRef = z.object({
+  mediaId: z.string().optional(),
+  src: z.string().max(2000),
+  alt: text(300).default(''),
+  /** Caption in galleries. */
+  title: text(200).optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional()
+});
+export type ImageRef = z.infer<typeof ImageRef>;
+
+export const Seo = z.object({
+  title: text(120).default(''),
+  description: text(320).default(''),
+  noindex: z.boolean().default(false)
+});
+export type Seo = z.infer<typeof Seo>;
+
+/* ---------- accounts, people ---------- */
+
+export const Account = z.object({
+  id: z.string(),
+  name: text(120).min(1),
+  handle: handleString,
+  kind: z.enum(['operator', 'reseller', 'both']).default('operator'),
+  status: z.enum(['active', 'suspended']).default('active'),
+  plan: z.string().default('starter'),
+  timezone: z.string().default('Pacific/Honolulu'),
+  currency: z.string().length(3).default('USD'),
+  locale: z.string().default('en-US'),
+  contactEmail: z.string().email().optional(),
+  phone: text(40).optional(),
+  createdAt: isoDate,
+  updatedAt: isoDate
+});
+export type Account = z.infer<typeof Account>;
+
+export const User = z.object({
+  id: z.string(),
+  email: z.string().email(),
+  name: text(120).default(''),
+  /** Makana staff (the HQ workspace). Also set as a custom claim. */
+  staff: z.boolean().default(false),
+  accountIds: z.array(z.string()).default([]),
+  phone: text(40).optional(),
+  createdAt: isoDate,
+  lastSignInAt: isoDate.optional()
+});
+export type User = z.infer<typeof User>;
+
+export const Member = z.object({
+  uid: z.string(),
+  email: z.string().email(),
+  name: text(120).default(''),
+  role: z.enum(ROLES),
+  status: z.enum(['active', 'invited']).default('active'),
+  /** Guides and captains can be limited to some tours; empty means all. */
+  tourIds: z.array(z.string()).optional(),
+  createdAt: isoDate
+});
+export type Member = z.infer<typeof Member>;
+
+/* ---------- catalog ---------- */
+
+export const Faq = z.object({ q: text(300).min(1), a: text(4000) });
+
+export const Tour = z.object({
+  id: z.string(),
+  name: text(140).min(1),
+  slug: slugString,
+  status: z.enum(['draft', 'active', 'archived']).default('draft'),
+  source: z.enum(['own', 'resale']).default('own'),
+  subtitle: text(240).default(''),
+  /** One or two sentences for category pages and search results. */
+  summary: text(200).default(''),
+  /** Simple HTML: paragraphs, lists, bold, italic and links. Sanitized on save. */
+  description: text(20000).default(''),
+  highlights: z.array(text(200)).max(20).default([]),
+  knowBefore: z.array(text(300)).max(30).default([]),
+  included: z.array(text(120)).max(30).default([]),
+  excluded: z.array(text(120)).max(30).default([]),
+  bring: text(1000).default(''),
+  /** Language codes the tour page is published in. */
+  languages: z.array(z.string().max(10)).max(20).default(['en']),
+  faq: z.array(Faq).max(40).default([]),
+  durationMinutes: z.number().int().min(5).max(60 * 24 * 14).default(120),
+  /** Lowest adult price, in cents. Real pricing arrives with availability. */
+  priceFrom: z.number().int().min(0).default(0),
+  priceUnit: z.enum(['person', 'group']).default('person'),
+  times: z.array(hhmm).max(24).default([]),
+  capacity: z.number().int().min(1).max(10000).default(20),
+  categoryIds: z.array(z.string()).max(50).default([]),
+  images: z.array(ImageRef).max(40).default([]),
+  location: z
+    .object({ name: text(200).default(''), address: text(300).default(''), notes: text(2000).default(''), pin: text(60).default('') })
+    .default({ name: '', address: '', notes: '', pin: '' }),
+  rating: z.object({ score: z.number().min(0).max(5), count: z.number().int().min(0) }).optional(),
+  /** Template variant, e.g. "tour.private-charter". Empty uses "tour". */
+  template: z.string().max(80).default(''),
+  seo: Seo.default({ title: '', description: '', noindex: false }),
+  /* ---- booking: what it sells, when it runs and what guests are asked ---- */
+  tickets: z.array(Ticket).max(20).default([]),
+  /** Guests per unit for private (per-group) tours. */
+  groupSize: z.number().int().min(1).max(500).default(6),
+  /** Private tours: most guests one booking can bring, counting extra guests. */
+  groupMax: z.number().int().min(1).max(500).default(12),
+  /** Private tours: price for each guest over groupSize, in cents. */
+  extraGuest: z.number().int().min(0).default(0),
+  /** Add Product, Event and FAQ markup to the tour page. */
+  structured: z.boolean().default(true),
+  /** Boat, vehicle or guide team this tour uses. */
+  resource: text(120).default(''),
+  schedules: z.array(Schedule).max(20).default([]),
+  closures: z.array(Closure).max(60).default([]),
+  rules: z.array(PricingRule).max(20).default([]),
+  /** Add-ons from the account's library offered on this tour. */
+  addons: z.array(z.object({ id: z.string(), on: z.boolean().default(true) })).max(40).default([]),
+  questions: z.array(Question).max(40).default([]),
+  policies: TourPolicies.prefault({}),
+  offerPickup: z.boolean().default(false),
+  pickups: z.array(Pickup).max(40).default([]),
+  /** Special instructions printed on tickets. */
+  special: text(2000).default(''),
+  /** Values for the account's custom fields. */
+  custom: z.record(z.string(), z.string().max(400)).default({}),
+  bookingRules: BookingRules.prefault({}),
+  resale: ResaleSettings.prefault({}),
+  /** e.g. "Dec 15 – Apr 15" */
+  season: text(80).default(''),
+  createdAt: isoDate,
+  updatedAt: isoDate
+});
+export type Tour = z.infer<typeof Tour>;
+
+export const Category = z.object({
+  id: z.string(),
+  name: text(120).min(1),
+  slug: slugString,
+  status: z.enum(['published', 'hidden']).default('published'),
+  description: text(4000).default(''),
+  image: ImageRef.nullable().optional(),
+  sort: z.enum(['manual', 'name', 'price-asc', 'price-desc', 'newest']).default('manual'),
+  /** Manual order. Tours in the category but missing here sort after these. */
+  tourOrder: z.array(z.string()).default([]),
+  template: z.string().max(80).default(''),
+  seo: Seo.default({ title: '', description: '', noindex: false }),
+  createdAt: isoDate,
+  updatedAt: isoDate
+});
+export type Category = z.infer<typeof Category>;
+
+export const Media = z.object({
+  id: z.string(),
+  filename: text(200),
+  contentType: z.string(),
+  size: z.number().int(),
+  key: z.string(),
+  url: z.string(),
+  alt: text(300).default(''),
+  width: z.number().int().optional(),
+  height: z.number().int().optional(),
+  createdAt: isoDate
+});
+export type Media = z.infer<typeof Media>;
+
+/* ---------- websites ---------- */
+
+export const Domain = z.object({
+  host: z.string().toLowerCase(),
+  primary: z.boolean().default(false),
+  status: z.enum(['pending-dns', 'issuing-certificate', 'active', 'error']).default('pending-dns'),
+  /** True for the free name.makana.site address. */
+  managed: z.boolean().default(false)
+});
+export type Domain = z.infer<typeof Domain>;
+
+export const Site = z.object({
+  id: z.string(),
+  name: text(120).min(1),
+  handle: handleString,
+  status: z.enum(['draft', 'live']).default('draft'),
+  domains: z.array(Domain).default([]),
+  mainThemeId: z.string().default(''),
+  liveVersion: z.number().int().nullable().default(null),
+  publishedAt: isoDate.nullable().default(null),
+  /** Which tours this site sells: every active tour, or a chosen list. */
+  tours: z.union([z.literal('all'), z.array(z.string())]).default('all'),
+  tourPrefix: slugString.default('tours'),
+  categoryPrefix: slugString.default('activities'),
+  locale: z.string().default('en'),
+  createdAt: isoDate,
+  updatedAt: isoDate
+});
+export type Site = z.infer<typeof Site>;
+
+export const Page = z.object({
+  id: z.string(),
+  title: text(140).min(1),
+  path: sitePath,
+  /** Theme template name: "index", "page", "page.about", "tours", "cart", "404" */
+  template: z.string().min(1).max(80).regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/),
+  status: z.enum(['draft', 'published']).default('draft'),
+  /** System pages (home, all tours, cart, 404) can't be deleted or moved. */
+  system: z.boolean().default(false),
+  seo: Seo.default({ title: '', description: '', noindex: false }),
+  createdAt: isoDate,
+  updatedAt: isoDate
+});
+export type Page = z.infer<typeof Page>;
+
+export type MenuItem = { title: string; url: string; items?: MenuItem[] };
+export const MenuItem: z.ZodType<MenuItem> = z.lazy(() =>
+  z.object({ title: text(80).min(1), url: z.string().max(500), items: z.array(MenuItem).max(30).optional() })
+);
+export const Menu = z.object({
+  handle: handleString,
+  title: text(80).min(1),
+  items: z.array(MenuItem).max(30).default([])
+});
+export type Menu = z.infer<typeof Menu>;
+
+export const Redirect = z.object({
+  id: z.string(),
+  from: sitePath,
+  to: z.string().min(1).max(500),
+  createdAt: isoDate
+});
+export type Redirect = z.infer<typeof Redirect>;
+
+export const ThemeFileState = z.object({
+  /** custom: a changed copy of a base file. added: a file the base doesn't have. deleted: hides a base file. */
+  state: z.enum(['custom', 'added', 'deleted']),
+  size: z.number().int(),
+  sha: z.string(),
+  updatedAt: isoDate,
+  updatedBy: z.string().default('')
+});
+export type ThemeFileState = z.infer<typeof ThemeFileState>;
+
+export const Theme = z.object({
+  id: z.string(),
+  name: text(80).min(1),
+  role: z.enum(['main', 'unpublished']).default('unpublished'),
+  base: z.object({
+    kind: z.enum(['library', 'upload', 'blank', 'copy']),
+    /** Library theme name and version, e.g. Harbor 2.4.0 */
+    name: z.string(),
+    version: z.string(),
+    /** Blob prefix holding the read-only base files. */
+    key: z.string()
+  }),
+  files: z.record(z.string(), ThemeFileState).default({}),
+  /** Bumped on every save so editors can detect conflicts. */
+  rev: z.number().int().default(0),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+  updatedBy: z.string().default('')
+});
+export type Theme = z.infer<typeof Theme>;
+
+export const Deploy = z.object({
+  id: z.string(),
+  version: z.number().int(),
+  themeId: z.string(),
+  themeName: z.string(),
+  status: z.enum(['building', 'live', 'failed', 'superseded']),
+  files: z.number().int().default(0),
+  bytes: z.number().int().default(0),
+  error: z.string().optional(),
+  by: z.string(),
+  createdAt: isoDate
+});
+export type Deploy = z.infer<typeof Deploy>;
+
+/* ---------- request bodies ---------- */
+
+/**
+ * Every field optional and no defaults, so a PATCH changes only the fields it sends.
+ * (Zod's own partial() keeps defaults, which would quietly reset unsent fields.)
+ */
+export function patchOf<S extends z.ZodRawShape>(schema: z.ZodObject<S>) {
+  const shape: Record<string, z.ZodType> = {};
+  for (const [k, v] of Object.entries(schema.shape)) {
+    let t = v as z.ZodType;
+    while (t instanceof z.ZodDefault || t instanceof z.ZodPrefault || t instanceof z.ZodOptional) t = t.unwrap() as z.ZodType;
+    shape[k] = t.optional();
+  }
+  return z.object(shape) as unknown as ReturnType<z.ZodObject<S>['partial']>;
+}
+
+export const TourInput = Tour.omit({ id: true, createdAt: true, updatedAt: true });
+export const TourPatch = patchOf(TourInput);
+export const CategoryInput = Category.omit({ id: true, createdAt: true, updatedAt: true });
+export const CategoryPatch = patchOf(CategoryInput);
+export const SiteInput = z.object({ name: text(120).min(1), handle: handleString.optional() });
+export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true }));
+export const PageInput = z.object({
+  title: text(140).min(1),
+  path: sitePath.optional(),
+  status: z.enum(['draft', 'published']).optional(),
+  /** Starter layout for the new page's template. */
+  preset: z.enum(['blank', 'landing', 'about', 'contact', 'faq', 'collection']).default('blank'),
+  /** Use an existing template instead of creating one. */
+  template: z.string().optional(),
+  seo: patchOf(Seo).optional()
+});
+export const PagePatch = patchOf(Page.pick({ title: true, path: true, status: true, template: true }).extend({ seo: patchOf(Seo) }));
+export const RedirectInput = Redirect.pick({ from: true, to: true });
+export const MemberInput = z.object({ email: z.string().email(), name: text(120).optional(), role: z.enum(ROLES) });

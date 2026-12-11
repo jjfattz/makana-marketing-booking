@@ -1,0 +1,7 @@
+<a class="logo" href="{{ routes.root_url }}">
+  {%- if settings.logo -%}
+    <img src="{{ settings.logo | image_url: width: 520 }}" alt="{{ site.name | escape }}" style="width: var(--logo-width)">
+  {%- else -%}
+    <span class="logo__mark" aria-hidden="true"></span><span class="logo__name">{{ settings.logo_text | default: site.name }}</span>
+  {%- endif -%}
+</a>

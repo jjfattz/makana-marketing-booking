@@ -1,0 +1,98 @@
+<div {% render 'section-attrs', section: section %}>
+  <div class="page-width stack">
+    {%- if section.settings.heading != blank %}<h1 class="section-title">{{ section.settings.heading | escape }}</h1>{% endif -%}
+    <makana-cart-page site="{{ site.id }}" upsell="{{ section.settings.upsell }}" note="{{ section.settings.note }}">
+      <p class="empty">{{ 'cart.loading' | t }}</p>
+    </makana-cart-page>
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Cart",
+  "category": "Booking",
+  "icon": "cart",
+  "description": "The guest's cart. Checkout itself is run by Makana.",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Your cart"
+    },
+    {
+      "type": "checkbox",
+      "id": "upsell",
+      "label": "Suggest add-ons",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "note",
+      "label": "Let guests leave a note",
+      "default": true
+    },
+    {
+      "type": "header",
+      "content": "Section style"
+    },
+    {
+      "type": "color_scheme",
+      "id": "color_scheme",
+      "label": "Colour scheme",
+      "default": "light"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Space above",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 32
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Space below",
+      "min": 0,
+      "max": 120,
+      "step": 4,
+      "unit": "px",
+      "default": 48
+    },
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Show on",
+      "options": [
+        {
+          "value": "all",
+          "label": "All devices"
+        },
+        {
+          "value": "desktop",
+          "label": "Desktop only"
+        },
+        {
+          "value": "mobile",
+          "label": "Phones only"
+        }
+      ],
+      "default": "all"
+    }
+  ],
+  "enabled_on": {
+    "templates": [
+      "cart"
+    ]
+  },
+  "limit": 1,
+  "presets": [
+    {
+      "name": "Cart"
+    }
+  ]
+}
+{% endschema %}

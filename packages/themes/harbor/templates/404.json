@@ -1,0 +1,24 @@
+{
+  "sections": {
+    "main": {
+      "type": "rich-text",
+      "settings": {
+        "heading": "We couldn't find that page",
+        "text": "<p>It may have moved. These tours are still running:</p>",
+        "padding_bottom": 8
+      }
+    },
+    "tours": {
+      "type": "featured-tours",
+      "settings": {
+        "heading": "",
+        "link_label": "",
+        "padding_top": 8
+      }
+    }
+  },
+  "order": [
+    "main",
+    "tours"
+  ]
+}

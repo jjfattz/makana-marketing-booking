@@ -1,0 +1,19 @@
+{%- comment -%}
+  A tour card. - tour, show_price (default true), heading_tag (default h3)
+{%- endcomment -%}
+{%- assign tag = heading_tag | default: 'h3' -%}
+<a class="tour-card" href="{{ tour.url }}">
+  <span class="tour-card__media media">
+    {%- render 'image', image: tour.featured_image, placeholder: 'island', sizes: '(min-width: 990px) 33vw, 100vw' -%}
+  </span>
+  <span class="tour-card__body">
+    <{{ tag }} class="tour-card__title">{{ tour.name | escape }}</{{ tag }}>
+    <span class="tour-card__meta">
+      {{- tour.duration -}}
+      {%- if tour.rating %} · ★ {{ tour.rating.score }}{% endif -%}
+    </span>
+    {%- if show_price != false and tour.price > 0 %}
+      <span class="tour-card__price">{{ 'general.from' | t }} <b>{{ tour.price | money }}</b></span>
+    {%- endif %}
+  </span>
+</a>

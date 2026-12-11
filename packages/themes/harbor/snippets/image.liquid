@@ -1,0 +1,13 @@
+{%- comment -%}
+  Renders an image, or placeholder art when there isn't one.
+  - image: an image object or URL
+  - placeholder: placeholder art name (sunset, reef, ridge, whale, island, night, fire, kayak)
+  - class, sizes, loading, alt (optional)
+{%- endcomment -%}
+{%- if image -%}
+  {%- assign img_alt = alt | default: image.alt -%}
+  {%- assign img_loading = loading | default: 'lazy' -%}
+  <img src="{{ image | image_url: width: 1600 }}" alt="{{ img_alt | escape }}" loading="{{ img_loading }}" decoding="async"{% if class %} class="{{ class }}"{% endif %}{% if sizes %} sizes="{{ sizes }}"{% endif %}{% if image.width %} width="{{ image.width }}" height="{{ image.height }}"{% endif %}>
+{%- else -%}
+  {{ placeholder | default: 'island' | placeholder_svg_tag: class }}
+{%- endif -%}

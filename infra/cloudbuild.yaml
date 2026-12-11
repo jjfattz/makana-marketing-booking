@@ -1,0 +1,7 @@
+# Builds one service image in Cloud Build:
+#   gcloud builds submit --region=$REGION --config=infra/cloudbuild.yaml \
+#     --substitutions=_SERVICE=api,_IMAGE=$REGION-docker.pkg.dev/$PROJECT/makana/api:$TAG .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, infra/Dockerfile, --build-arg, "SERVICE=${_SERVICE}", -t, "${_IMAGE}", .]
+images: ["${_IMAGE}"]
