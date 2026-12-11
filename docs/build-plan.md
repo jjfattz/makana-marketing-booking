@@ -40,48 +40,55 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Alerts | Per-teammate rules for dashboard, email and text (quiet hours respected). Raised for: new booking, booking over $500, cancellation/refund, departure 90% full, payment link expired, website publish failed |
 | Taxes | Rates can apply to all tours or only chosen tours (those tours use their own rate instead); mixed orders tax each line at its own rate |
 | Onboarding | Request access form, welcome checklist |
-| Makana HQ | **Only the Accounts page is built** (`apps/dashboard/src/pages/Hq.tsx`) |
+| Makana HQ | **Only the Accounts page is built** (`apps/dashboard/src/pages/Hq.tsx`), and it has bugs. The API for the other pages exists |
 | Deployment | `infra/` validated, never applied. Includes the Cloud Scheduler job and gateway routes for `/pay/*` and `/b/*` |
 
 ## What's left, in order
 
-Work through these top to bottom. For each dashboard page: screenshot it next to the mockup (below), port the mockup's
-markup, seed whatever data makes it look right, and keep the honesty rule.
+Every item has a GitHub issue with the details, file pointers and a checklist: start from the issue, and close it in
+the PR that finishes it. The list below came from comparing every dashboard page with the mockup on 2026-12-10.
+For each dashboard page: screenshot it next to the mockup (below), port the mockup's markup, seed whatever data makes
+it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
-1. **Finish webhooks** (half done). `services/api/src/webhooks.ts` has signed sends, private-address blocking,
-   retries (driven by `retryDue` in the job runner) and 7-day success rates, and `GET /webhooks` returns
-   `success7`, `sent7` and `retrying`. Still to do:
-   - call `emit()` for `order.created`, `order.paid`, `order.refunded`, `order.cancelled` (in `placeOrder`, `markPaid`,
-     `refundOrder`, `cancelBookings`), `booking.created`, `booking.updated` (`reschedule`), `booking.checked_in`
-     (`checkIn`), `customer.created` (`findOrCreateCustomer`) and `availability.changed` (`PUT /sessions`,
-     `POST /sessions/cancel` in `routes/sell.ts`);
-   - a test that swaps `transport.send`, checks the signature, a retry after a 503 and the success rate (`settle()` waits
-     for first sends);
-   - seed: two weeks of `stats` for the two sample endpoints (mockup: 99.9% healthy, 96.2% retrying) and one retrying
-     delivery for the Zapier one;
-   - Settings → Developers: "Success, 7 d" column instead of "Last delivery", status Healthy / Retrying / Failing,
-     a Copy button on the example, and keys shown as `sk_test_••••••••3Asz`.
-2. **Apply discounts to orders.** Promo codes, automatic discounts and gift cards are managed in Promotions, but
-   `placeOrder`/`quote` never apply them (`totalsOf` already takes a discount). Add a promo field to the POS and the
-   guest checkout, apply automatic discounts, redeem gift cards, and count uses.
-3. **Compare and fix the remaining dashboard pages against the mockup:** Overview (`R.home`, `mockup/assets/pages-core.js`),
-   Orders and the order page and POS (`pages-sell.js`; POS supports `?into=` and `?tour=`), Categories (`pages-catalog.js`),
-   Websites, the site page and the editor (`pages-sites.js`, `pages-builder.js`), Login, and re-check Partners and Reports
-   with the current seed.
-4. **Makana HQ pages** (`mockup/assets/pages-hq.js`): platform overview, access requests, domains & services, support,
-   plans & fees, audit log. The API already has some of this (`routes/hq.ts`, e.g. `/hq/domains`).
-5. **Guest booking on customer websites** (milestone 2). Themes already render `<makana-book tour="…">`, but there is
-   no web component and no public availability or checkout API yet. Build `<makana-calendar>`/`<makana-book>`, public
-   routes for sessions and quotes, a hold, and checkout with Stripe Elements, then confirmation through the same
-   `placeOrder` path.
-6. **Stripe Connect for real.** Locally "Connect Stripe" fakes a test account; production refuses. Build Express
-   onboarding (account links), destination charges with the Makana fee, and payout webhooks (which would also raise
-   the "Payout sent" alert).
-7. **Custom domains**: DNS checks, Certificate Manager and the "Domain or SSL problem" alert (milestone 4).
-8. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
-   from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
-   policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
-9. **Docs and deploy**: keep this file current; deploy only when the user asks.
+**Already matching the mockup** (only data differences): Overview, Point of sale, Orders, the order page, Bookings,
+Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, and Settings and the tour
+editor (checked earlier).
+
+### Beta blockers
+1. **Finish webhooks**: emit the events, test, seed, Developers screen. #2
+2. **Apply discounts to orders**: promo field in POS and checkout, automatic discounts, gift cards. #3
+3. **HQ Access requests page**: new businesses can request access but nobody can approve them in the UI. Also adds
+   the "Request access" link to the sign-in page. #4
+4. **Guest booking on customer websites**: `<makana-calendar>` / `<makana-book>`, public availability, holds, Stripe
+   Elements checkout through `placeOrder`. #5
+5. **Stripe Connect Express for real**: onboarding, platform fee, resale transfers, payout webhooks. #6
+6. **Custom domains**: DNS checks, certificates, the Domains & SSL tab, the "Domain or SSL problem" alert. #7
+7. **Count website visits**: nothing records them; visits and booking rate are seed data today. #8
+8. **Makana plan billing**: invoices are display-only and nothing charges the subscription. Needs the owner's
+   decision on how Makana collects plan fees. #9
+
+### Makana HQ (staff)
+9. Fix the Accounts page (every status pill amber, blank Created column) and port the mockup's columns and drawer. #10
+10. Platform overview #11 · Domains & services #12 · Support #13 · Plans & fees #14 · Audit log #15. The API for
+    these already exists in `services/api/src/routes/hq.ts`; today every HQ route shows the Accounts page.
+
+### Websites
+11. Websites list: the mockup's preview cards. #16
+12. Google Analytics 4 and Meta pixel. #17
+13. Website page Overview tab: stats, health, top pages. #18
+14. Website page Embeds tab: script, components, allowed sites. #19
+15. Deploy history with Roll back and auto-publish. #20
+16. Editor: page settings panel, and render the desktop preview at desktop width. #21
+
+### Catalog and polish
+17. Categories: drag to reorder, URL pattern, page address column. #22
+18. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
+
+### Later
+19. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
+    from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
+    policies, and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
+20. **Docs and deploy**: keep this file current; deploy only when the user asks.
 
 ## Comparing with the mockup
 
