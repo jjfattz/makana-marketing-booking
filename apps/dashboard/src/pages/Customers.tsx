@@ -1,6 +1,7 @@
 /** Customers list and CSV import. Port of the mockup's customers page; the profile drawer lives in shared.tsx. */
 import { useEffect, useRef, useState } from 'react';
 import type { Customer } from '@makana/core';
+import { dayOfIso } from '@makana/core/calc';
 import { Crumbs } from '../App.tsx';
 import { api, get } from '../api.ts';
 import { Avatar, Btn, Callout, Empty, ErrorBox, Icon, Loading, Modal, PageHead, PopMenu, useLoad, useToast } from '../ui.tsx';
@@ -141,8 +142,8 @@ export function Customers() {
                 dt: true,
                 f: (c) => {
                   if (!c.lastBooking) return <span className="muted">Never</span>;
-                  const n = daysBetween(c.lastBooking.slice(0, 10), today);
-                  return n === 0 ? 'Today' : n < 0 ? `In ${-n} d` : `${n} d ago`;
+                  const n = daysBetween(dayOfIso(c.lastBooking, tz), today);
+                  return n <= 0 ? 'Today' : `${n} d ago`;
                 },
                 s: (c) => c.lastBooking || '0'
               }

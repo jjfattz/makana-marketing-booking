@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AccountSettings, PagePatch, TourPatch, TourInput, can, embedDomain, formatMoney, hostCovered, slugify, durationLabel, time12 } from '../src/index.ts';
+import { AccountSettings, PagePatch, TourPatch, TourInput, can, embedDomain, formatMoney, hostCovered, slugify, durationLabel, time12, taxLabel, timeAgo, dayOfIso } from '../src/index.ts';
 
 test('patch bodies never fill in defaults for fields that were not sent', () => {
   assert.deepEqual(PagePatch.parse({ path: '/events' }), { path: '/events' });
@@ -67,4 +67,20 @@ test('allowed sites for the booking components: cleaned domains, subdomains cove
   assert.ok(!hostCovered('hotel.com', 'www.hotel.com'));
   // Accounts saved before #19 have no list: the components run only on their Makana sites.
   assert.deepEqual(AccountSettings.parse({}).embeds, { allowed: [] });
+});
+
+test('relative times, tax labels and last-booking days read the same everywhere (#23)', () => {
+  const now = Date.parse('2026-12-11T12:00:00Z');
+  const before = (min: number) => new Date(now - min * 60_000).toISOString();
+  assert.equal(timeAgo(before(0.5), now), 'just now');
+  assert.equal(timeAgo(before(14), now), '14 min ago');
+  assert.equal(timeAgo(before(251), now), '4 hr ago', 'not "251 min ago"');
+  assert.equal(timeAgo(before(60 * 24 * 3), now), '3 d ago');
+  assert.equal(timeAgo('', now), '');
+  assert.equal(taxLabel({ taxRate: 0.04712, taxes: [{ name: 'Hawaii GET', rate: 0.04712 }], lines: [{}] }), 'Hawaii GET 4.712%');
+  assert.equal(taxLabel({ taxRate: 0.045, taxes: [{ name: 'State', rate: 0.04 }, { name: 'County', rate: 0.005 }] }), 'State 4% + County 0.5%');
+  assert.equal(taxLabel({ taxRate: 0.04712, taxes: [{ name: 'Hawaii GET', rate: 0.04712 }], lines: [{}, { taxRate: 0.1 }] }), 'Tax', 'lines at different rates');
+  assert.equal(taxLabel({ taxRate: 0.04712 }), 'Tax 4.712%', 'orders from before names were kept');
+  assert.equal(dayOfIso('2026-12-12T03:00:00Z', 'Pacific/Honolulu'), '2026-12-11');
+  assert.equal(dayOfIso('2026-12-12', 'Pacific/Honolulu'), '2026-12-12', 'a bare day stays that day');
 });

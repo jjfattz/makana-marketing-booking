@@ -250,13 +250,18 @@ export async function findOrCreateCustomer(p: Platform, a: string, c: { name: st
   return cust;
 }
 
-/** Recounts a customer's orders, lifetime value and last booking from their orders. */
+/**
+ * Recounts a customer's orders, lifetime value and last booking from their orders.
+ * `lastBooking` is when they last placed an order (the newest order's `createdAt`), not the date of their latest
+ * tour: the Customers list sorts by it as "most recent activity" and shows "Today" / "3 d ago", like the mockup,
+ * so a trip booked for next month mustn't read "In 30 d" (#23).
+ */
 export async function refreshCustomer(p: Platform, a: string, id: string) {
   const c = await p.db.get<Customer>(P.customer(a, id));
   if (!c) return;
   const orders = await p.db.list<Order>(P.orders(a), { where: [['customerId', '==', id]] });
   const live = orders.filter((o) => o.status !== 'cancelled' || o.paid - o.refunded > 0);
-  const last = orders.flatMap((o) => o.lines.map((l) => l.date)).sort().pop() ?? '';
+  const last = orders.map((o) => o.createdAt).sort().pop() ?? '';
   await p.db.update(P.customer(a, id), { orders: live.length, ltv: live.reduce((s, o) => s + Math.max(0, o.paid - o.refunded), 0), lastBooking: last, updatedAt: nowIso() });
 }
 
@@ -673,6 +678,7 @@ export async function placeOrder(p: Platform, a: string, r: OrderRequest): Promi
       lines,
       totals: q.totals,
       taxRate: q.taxRate,
+      taxes: q.taxes,
       paid,
       refunded: 0,
       depositPct,

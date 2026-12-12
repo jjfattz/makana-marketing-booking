@@ -3,7 +3,7 @@
  * with sparklines, the column chart, meters, departure rows, ticket codes and small form controls.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { money as moneyC, time12 } from '@makana/core/calc';
+import { money as moneyC, time12, timeAgo } from '@makana/core/calc';
 import { Btn, Icon, Modal, PopMenu, Thumb, useAction, useRoute } from './ui.tsx';
 export { CHANNELS, channelSource, channelLabel } from '@makana/core/calc';
 
@@ -20,12 +20,8 @@ export const compact = (cents: number) => {
 export const num = (n: number) => Number(n).toLocaleString('en-US');
 export const pct = (n: number, d = 1) => `${(n * 100).toFixed(d)}%`;
 export const signedPct = (n: number | null | undefined, d = 0) => (n == null ? '' : `${n >= 0 ? '+' : '−'}${Math.abs(n * 100).toFixed(d)}%`);
-/** "4 min ago", "2 hr ago", "3 d ago". */
-export const rel = (iso: string | number | null | undefined) => {
-  if (iso == null || iso === '') return '';
-  const mins = (Date.now() - (typeof iso === 'number' ? iso : Date.parse(iso))) / 6e4;
-  return mins < 1 ? 'just now' : mins < 60 ? `${Math.round(mins)} min ago` : mins < 1440 ? `${Math.round(mins / 60)} hr ago` : `${Math.round(mins / 1440)} d ago`;
-};
+/** "4 min ago", "2 hr ago", "3 d ago": `timeAgo` from @makana/core/calc, which the API uses too. */
+export const rel = (iso: string | number | null | undefined) => timeAgo(iso);
 export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 export const firstName = (n: string) => n.trim().split(/\s+/)[0] ?? n;
 

@@ -25,7 +25,7 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (119 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (121 tests).
 
 | Area | State |
 |---|---|
@@ -35,7 +35,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The **Embeds tab** (#19, `EmbedsTab` in `Websites.tsx`): the script tag with the account handle, the calendar and book button with copyable snippets (the tour grid and cart are labelled Planned, #55), a live preview of the real `<makana-calendar>` in the site's theme colours, and **Allowed sites** (add a domain, optionally credited to a reseller partner; remove), which the booking API enforces (see "Embeds and allowed sites" below). The **Deploys tab** (#20, `DeploysTab` in `Websites.tsx`; it was called Publishing): every build with its Live or Failed pill, what it changed and who (or "Auto · tour change"), the build time and when; **Roll back** and **Roll forward** with the mockup's confirm dialog on the newest 10 builds, which point the site's addresses at that build's files without rebuilding; and the **Publish catalog changes automatically** toggle. The header's Publish button opens the **publish dialog**, which follows the build's real steps. Menus are a card on Pages & URLs now (the mockup has no Menus tab); `?tab=menus` and `?tab=publishing` still land on the right tabs. See "Deploys, rollbacks and auto-publish" below. The **visual editor** (#21, `apps/dashboard/src/editor/Editor.tsx`) was compared with the mockup's `#editor-main`: with nothing selected the right panel is the mockup's page panel (title, address, visibility Published / Draft with Password labelled planned, SEO title, meta description, Hide from search engines and a search-result preview; tour and category templates point to each tour's Pages & SEO tab); the desktop preview lays out at 1280 px and is scaled to fit, so Harbor shows its full header instead of the ☰ button; and the editor saves by itself, with the mockup's "Saving…" / "All changes saved" in the top bar instead of a Save button (see "The visual editor saves by itself" below) |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
-| Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built |
+| Orders, order page, bookings, calendar, manifests, check-in, customers (with import) | Built. Small fixes from the mockup comparison (#23): Customers sorts by most recent activity ("Last booking" is when they last ordered, see below) and the seed tags customers Repeat, VIP and Kamaʻāina; the order page's tax line names the rate ("Hawaii GET 4.712%", `taxLabel`) and phone orders show the business's line under Channel; the Orders tabs sit flush on the toolbar; relative times come from one helper (`timeAgo`). Held seats show on departure rows ("36/300 · 2 held"), and a fresh seed has two guests mid-checkout to show it |
 | Guest booking on websites | Built (#5). `<makana-calendar>` (dates, times, prices, seats left) and `<makana-book>` (a button) from one script, `/v1/embed.js`, added to every hosted page and to editor and share previews (checkout is off in previews). The overlay takes tickets and add-ons, holds the seats, asks the tour's checkout questions, pickup, waiver signature and policy agreement, then takes the card (Stripe Elements on the connected account; test cards locally) and places the order through `placeOrder`. Tours paid by deposit charge the deposit; "pay on arrival" tours book without a charge. 3D Secure challenges are handled (the overlay and the payment page). Planned: file uploads at checkout, waiver signing for the other guests, pickup fees, request-to-book and waitlists. Allowed sites and partner credit for embeds are built (#19): the components only run on the business's Makana sites and the domains it allows, and orders from a domain credited to a reseller carry that partner |
 | Point of sale, payment links (`/pay/:token`), refunds, cancellations, reschedules, receipts | Built. Card payments use Stripe in production and test cards locally |
 | Stripe Connect (`services/api/src/connect.ts`, `routes/stripe.ts`) | Built (#6). Express accounts made by HQ provisioning or "Connect with Stripe", onboarding through account links (Settings → Payments & payouts and the welcome checklist), status synced on return and from `account.updated`. Destination charges with Makana's fee; resale with a supplier on Makana is a platform charge plus transfers (supplier net, seller the rest less the fee), reversed on refunds. Payout, refund-in-Stripe and dispute events. HQ "Send Stripe onboarding link" API (`POST /hq/accounts/:id/stripe-link`); the button waits on the Accounts drawer (#10). Never run against real Stripe: test keys first (see `infra/README.md`). "Recent payouts" in Settings is still an estimate from orders |
@@ -113,7 +113,11 @@ editor (checked earlier).
     comparison, no issue yet: the mockup's drawer puts Sort tours by and Visibility side by side and has drag handles
     and thumbnails on the tours in a category (the product uses ↑ / ↓ buttons), and its Sort options include "Best
     selling", which the product doesn't have.
-19. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
+19. ~~Small fixes from the comparison (customer sort, relative times, tax label, spacing)~~ Done (#23). Left as is:
+    Overview's Today's departures lists the day's first 7 departures, so by afternoon it shows ones that have left
+    and a hold on a later departure only shows on Bookings; the mockup's list looks the same. Phone lines: the product
+    knows one business number, so phone orders say "Main line · <Settings → Business phone>"; telling several lines
+    apart needs call tracking, which isn't planned yet (no issue).
 
 ### Later
 20. Public status page at status.makanamarketing.com, which HQ's Domains & services button will open. #38
@@ -174,7 +178,9 @@ the screenshots. Needs Google Chrome (set
   from `@makana/core/calc` and `@makana/core/roles`.
 - Mockup CSS is ported verbatim into `apps/dashboard/src/app.css`; dashboard-only additions go in `dashboard.css`.
 - One light visual style only: no dark mode and no system-theme switching.
-- The seed (`scripts/seed.ts`) is the place to add data that makes a page look like the mockup. `npm run seed -- --reset`
+- The seed (`scripts/seed.ts`) is the place to add data that makes a page look like the mockup. Some of it only shows
+  for a while after seeding, like the real thing would: the active support session (30 minutes) and two guests'
+  website checkout holds on today's later departures (the account's hold time, 15 minutes; #23). `npm run seed -- --reset`
   starts over; stop `npm run dev` first.
 
 ## Decisions made for the build
@@ -234,6 +240,20 @@ the screenshots. Needs Google Chrome (set
 - **Scheduled work runs in the API**, triggered by Cloud Scheduler with an OIDC identity on a route the gateway never forwards. Each step records what it did before sending (`booking.sent`, `payLink.expiredNoticeAt`, `accounts/{a}/jobs/daily-{day}`), so repeats are harmless.
 - **Guest "manage booking" links** are HMAC-signed tokens (key derived from `PREVIEW_SECRET`) valid for 400 days; no guest account or sign-in.
 - **Per-tour tax rates replace, not add to, the general rates** for those tours. An order stores one `taxRate`; a line stores its own only when it differs.
+  Since #23 an order also stores `taxes` (each rate's name and rate when it was placed, from the quote), so the tax
+  line reads "Hawaii GET 4.712%" even if the rate is renamed later. `taxLabel` in `packages/core/src/calc.ts` makes
+  the label for the order page and the receipt: the names and rates joined with " + ", "Tax" when lines are taxed at
+  different rates, and "Tax 4.712%" for orders placed before `taxes` existed.
+- **A customer's "Last booking" is when they last placed an order** (#23): `refreshCustomer` in
+  `services/api/src/booking.ts` sets `customer.lastBooking` to their newest order's `createdAt` (an ISO time), not the
+  date of their latest tour, which used to sort trips booked for next month first ("In 14 d"). The Customers list sorts
+  by it (most recent activity, like the mockup) and shows "Today" / "3 d ago" in the account's time zone; the drawer
+  shows the day. Older data stored a day key there; `dayOfIso` passes a bare day through unchanged, and a reseed
+  replaces it.
+- **One relative-time helper**: `timeAgo` in `packages/core/src/calc.ts` ("just now", "14 min ago", "4 hr ago",
+  "3 d ago") is used by the API (Overview's Needs attention) and is the dashboard's `rel` in `kit.tsx`, so the same
+  moment never reads "251 min ago" in one place and "4 hr ago" in another. Use it for new "… ago" text. (`ago` in
+  `ui.tsx` still switches to a date after 30 days, for lists where that reads better.)
 - **Alerts** are stored once per account with the events they belong to; each teammate's dashboard hides events they turned off, and email/text go out per teammate.
 - **Webhooks** never wait on the endpoint during a sale: the first send runs in the background, and the job runner retries anything unfinished after 1 min, 5 min, 30 min, 2 h and 8 h.
   Events are sent from the booking service (`booking.ts`) and the session routes, so every way in (dashboard, API keys,

@@ -1,6 +1,6 @@
 /** Dialogs shared by the order and booking pages: reschedule, guests, tickets, cancel, refund, receipts and tags. */
 import { useEffect, useMemo, useState } from 'react';
-import { DOWS, addDays, dowOf, fmtDay, fmtLong, parseKey, time12, BOOKING_STATUS, type BookingStatus } from '@makana/core/calc';
+import { DOWS, addDays, dowOf, fmtDay, fmtLong, parseKey, taxLabel, time12, BOOKING_STATUS, type BookingStatus } from '@makana/core/calc';
 import type { Booking, Order } from '@makana/core';
 import { api, get } from '../api.ts';
 import { Btn, Callout, ErrorBox, Field, Loading, Modal, Pill, useAction, useLoad, useToast } from '../ui.tsx';
@@ -460,7 +460,7 @@ export function ResendModal({ order, onClose }: { order: Order; onClose: () => v
 
 export function ReceiptModal({ order, onClose }: { order: Order; onClose: () => void }) {
   const { acct, tz } = useAcct();
-  const tax = order.lines.some((l) => l.taxRate !== undefined) ? 'Tax' : `Tax ${+(order.taxRate * 100).toFixed(3)}%`;
+  const tax = taxLabel(order);
   const html = () => document.getElementById('receipt-body')?.outerHTML ?? '';
   const print = () => {
     const w = window.open('', '_blank', 'width=520,height=760');

@@ -1,6 +1,6 @@
 /** Orders and the order page. Ports of the mockup's orders list and order detail. */
 import { useEffect, useState } from 'react';
-import { CHANNELS, channelLabel, channelSource, fmtDay, fmtLong, time12 } from '@makana/core/calc';
+import { CHANNELS, channelLabel, channelSource, fmtDay, fmtLong, taxLabel, time12 } from '@makana/core/calc';
 import type { Booking, Customer, Order } from '@makana/core';
 import { Crumbs } from '../App.tsx';
 import { api, get, type Tour } from '../api.ts';
@@ -69,18 +69,18 @@ export function Orders() {
         )}
       </PageHead>
       <section className="card">
-        <div style={{ padding: '0 8px' }}>
-          <Tabs
-            value={tab}
-            onChange={(v) => setQp({ tab: v === 'all' ? null : v, page: null })}
-            options={[
-              ['all', 'All', counts?.all],
-              ['attn', 'Needs attention', counts?.attn],
-              ['paid', 'Paid', counts?.paid],
-              ['ref', 'Refunded or cancelled', counts?.ref]
-            ]}
-          />
-        </div>
+        {/* The mockup's tabs sit flush on the toolbar: no .tabs bottom margin inside the card. */}
+        <Tabs
+          value={tab}
+          style={{ padding: '0 8px', margin: 0 }}
+          onChange={(v) => setQp({ tab: v === 'all' ? null : v, page: null })}
+          options={[
+            ['all', 'All', counts?.all],
+            ['attn', 'Needs attention', counts?.attn],
+            ['paid', 'Paid', counts?.paid],
+            ['ref', 'Refunded or cancelled', counts?.ref]
+          ]}
+        />
         <div className="toolbar">
           <div className="search">
             <Icon n="search" cls="sm" />
@@ -168,7 +168,7 @@ export function Orders() {
 type Dialog = null | { k: 'resend' | 'refund' | 'cancel' | 'receipt' | 'email' | 'tags' } | { k: 'reschedule' | 'guests' | 'tickets' | 'cancel-booking'; b: Booking };
 
 export function OrderPage({ id }: { id: string }) {
-  const { a, base, tz, can, role } = useAcct();
+  const { a, base, tz, can, role, acct } = useAcct();
   const { go } = useRoute();
   const { customer: openCustomer, message } = useShared();
   const toast = useToast();
@@ -403,7 +403,7 @@ export function OrderPage({ id }: { id: string }) {
                     </div>
                   )}
               <div>
-                <span>{o.lines.some((l) => l.taxRate !== undefined) ? 'Tax' : `Tax ${+(o.taxRate * 100).toFixed(3)}%`}</span>
+                <span>{taxLabel(o)}</span>
                 <span>{usd2(t.tax)}</span>
               </div>
               <div className="tot">
@@ -510,7 +510,9 @@ export function OrderPage({ id }: { id: string }) {
                       ['Device', o.device || '—']
                     ] as [string, React.ReactNode][])
                   : []),
-                ...(o.channel === 'phone' ? ([['Sold by', o.rep || '—']] as [string, React.ReactNode][]) : []),
+                // Makana knows one business number (Settings → Business), so a phone sale came in on it. Which of
+                // several lines a call came in on would need call tracking, which isn't built.
+                ...(o.channel === 'phone' ? ([['Sold by', o.rep || '—'], ...(acct.account.phone ? [['Line', <span className="nowrap">Main line · {acct.account.phone}</span>]] : [])] as [string, React.ReactNode][]) : []),
                 ...(o.channel === 'reseller' || o.channel === 'embed' ? ([[o.channel === 'reseller' ? 'Reseller' : 'Partner', o.partner || '—'], ['Commission', o.commission ? usd2(o.commission) : '—']] as [string, React.ReactNode][]) : [])
               ]}
             />

@@ -45,6 +45,28 @@ export function dayIn(tz: string, ms = Date.now()): DayKey {
   const p = parts(ms, tz);
   return keyOf(p.year, p.month, p.day);
 }
+/**
+ * The tax line's label on an order, a receipt or a quote: the rates by name, "Hawaii GET 4.712%", or "A 4% + B 0.5%".
+ * Just "Tax" when lines are taxed at different rates (each tour its own), and "Tax 4.712%" for orders placed before
+ * orders kept their rates' names (#23).
+ */
+export function taxLabel(o: { taxRate: number; taxes?: { name: string; rate: number }[]; lines?: { taxRate?: number }[] }): string {
+  const pct = (r: number) => `${+(r * 100).toFixed(3)}%`;
+  if (o.lines?.some((l) => l.taxRate !== undefined)) return 'Tax';
+  return o.taxes?.length ? o.taxes.map((x) => `${x.name} ${pct(x.rate)}`).join(' + ') : `Tax ${pct(o.taxRate)}`;
+}
+
+/**
+ * How long ago a time was, in the dashboard's words: "just now", "4 min ago", "4 hr ago", "3 d ago".
+ * The one relative-time helper for the API and the dashboard (the dashboard's `rel` in kit.tsx is this), so the
+ * same moment never reads "251 min ago" in one place and "4 hr ago" in another (#23).
+ */
+export function timeAgo(when: string | number | null | undefined, now = Date.now()): string {
+  if (when == null || when === '') return '';
+  const mins = (now - (typeof when === 'number' ? when : Date.parse(when))) / 6e4;
+  return mins < 1 ? 'just now' : mins < 60 ? `${Math.round(mins)} min ago` : mins < 1440 ? `${Math.round(mins / 60)} hr ago` : `${Math.round(mins / 1440)} d ago`;
+}
+
 /** The calendar day an ISO timestamp falls on in a time zone. Cached: reports call this for every order. */
 const dayCache = new Map<string, DayKey>();
 export function dayOfIso(iso: string, tz: string): DayKey {
@@ -52,7 +74,8 @@ export function dayOfIso(iso: string, tz: string): DayKey {
   let d = dayCache.get(k);
   if (d === undefined) {
     if (dayCache.size > 200_000) dayCache.clear();
-    dayCache.set(k, (d = dayIn(tz, Date.parse(iso))));
+    // A bare day key (older customers stored their last booking as one) is already a day.
+    dayCache.set(k, (d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : dayIn(tz, Date.parse(iso))));
   }
   return d;
 }

@@ -1,6 +1,6 @@
 /** Dialogs many pages open: the customer drawer, messaging guests, and exports. */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { ORDER_STATUS, channelSource, fmtDate, MONTHS_LONG, type OrderStatus } from '@makana/core/calc';
+import { ORDER_STATUS, channelSource, dayOfIso, fmtDate, MONTHS_LONG, type OrderStatus } from '@makana/core/calc';
 import type { Booking, Customer, Order } from '@makana/core';
 import { api, download, get, type AccountInfo, type Level, type Me, type Role } from './api.ts';
 import { Avatar, Btn, Drawer, Field, Icon, Modal, Pill, Thumb, useAction, useLoad, useRoute, useToast, ErrorBox, Loading } from './ui.tsx';
@@ -120,7 +120,7 @@ function NewCustomer({ onClose, onSaved }: { onClose: () => void; onSaved?: (c: 
 }
 
 function CustomerDrawer({ id, onClose }: { id: string; onClose: () => void }) {
-  const { a, can, base } = useAcct();
+  const { a, can, base, tz } = useAcct();
   const { go } = useRoute();
   const { message } = useShared();
   const run = useAction();
@@ -191,7 +191,7 @@ function CustomerDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               ['Email', c.email || '—'],
               ['Mobile', <span className="nowrap">{c.phone || '—'}</span>],
               ['Marketing', c.marketing ? 'Subscribed' : 'Not subscribed'],
-              ['Last booking', c.lastBooking ? fmtDate(c.lastBooking) : '—']
+              ['Last booking', c.lastBooking ? fmtDate(dayOfIso(c.lastBooking, tz)) : '—']
             ]}
           />
           {can('orders') && (
