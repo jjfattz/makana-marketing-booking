@@ -1,10 +1,10 @@
 /** Sites, pages, menus, redirects, deploys, publishing, visits and the Embeds tab's allowed sites. */
 import { Hono, type Context } from 'hono';
-import { AccountSettings, DomainInput, addDays, can, dayIn, embedDomain, hostCovered, type Account, type AllowedSite, type Partner, type Order, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
+import { AccountSettings, DomainInput, addDays, can, dayIn, embedDomain, hostCovered, type Account, type AllowedSite, type Partner, type Order, Menu, PageInput, apexOf, z, PagePatch, RedirectInput, SiteInput, SitePatch, newId, nowIso, slugify, sortCategories, type Category, type Deploy, type Page, type Redirect, type Site, type Theme } from '@makana/core';
 import type { Platform } from '@makana/platform';
 import { presetTemplate, PAGE_PRESETS, PREVIEW_DEFAULTS, themePreview } from '@makana/themes';
 import { P, body, badRequest, conflict, need, notFound, withAccount, type Env } from '../lib.ts';
-import { createSite, noteEdit, pendingChanges, publishSite, repointMenu, restoreVersion, siteTours, siteUrl } from '../sites.ts';
+import { createSite, movePrefix, noteEdit, pendingChanges, publishSite, repointMenu, restoreVersion, siteTours, siteUrl } from '../sites.ts';
 import { checkDomain, connectDomain, makePrimary, recordsText, removeDomain, syncHosts } from '../domains.ts';
 import type { ThemeStore } from '../theme-store.ts';
 import { siteTraffic, visitDays } from '../visits.ts';
@@ -108,7 +108,16 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     const site = await loadSite(a, c.req.param('s'));
     const b = await body(c, SitePatch);
     const next = { ...site, ...b, updatedAt: nowIso() };
+    if (next.tourPrefix === next.categoryPrefix) throw badRequest('Tour pages and category pages need different addresses');
+    const pages = b.tourPrefix !== undefined || b.categoryPrefix !== undefined ? await p.db.list<Page>(P.pages(a, site.id)) : [];
+    for (const k of ['tourPrefix', 'categoryPrefix'] as const) {
+      const clash = b[k] && b[k] !== site[k] && pages.find((pg) => pg.path.startsWith(`/${b[k]}/`));
+      if (clash) throw conflict(`The page “${clash.title}” is at ${clash.path}, so /${b[k]}/ can’t be used for ${k === 'tourPrefix' ? 'tour' : 'category'} pages`);
+    }
     await p.db.set(P.site(a, site.id), next);
+    // Old tour and category addresses keep working (#22).
+    if (b.tourPrefix && b.tourPrefix !== site.tourPrefix) await movePrefix(p, a, site.id, 'tour', site.tourPrefix, b.tourPrefix);
+    if (b.categoryPrefix && b.categoryPrefix !== site.categoryPrefix) await movePrefix(p, a, site.id, 'category', site.categoryPrefix, b.categoryPrefix);
     // Force HTTPS and HSTS travel to the edge on the host records; the rest goes into the pages at the next publish.
     if (b.security) await syncHosts(p, a, site.id);
     if (BUILT_FIELDS.some((k) => k in b && JSON.stringify(b[k]) !== JSON.stringify(site[k]))) await noteEdit(p, a, site.id, 'settings');
@@ -381,7 +390,7 @@ export function siteRoutes(p: Platform, store: ThemeStore) {
     return c.json([
       ...pages.filter((x) => x.path !== '/404').map((x) => ({ title: x.title, url: x.path, kind: 'page' })),
       ...tours.map((t) => ({ title: t.name, url: `/${site.tourPrefix}/${t.slug}`, kind: 'tour' })),
-      ...cats.map((x) => ({ title: x.name, url: `/${site.categoryPrefix}/${x.slug}`, kind: 'category' }))
+      ...sortCategories(cats).map((x) => ({ title: x.name, url: `/${site.categoryPrefix}/${x.slug}`, kind: 'category' }))
     ]);
   });
 

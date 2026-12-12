@@ -1,8 +1,9 @@
 /** Tours, categories and media. */
 import { Hono } from 'hono';
-import { CategoryInput, CategoryPatch, TourInput, TourPatch, can, newId, nowIso, slugify, z, type Category, type Media, type Redirect, type Site, type Tour } from '@makana/core';
+import { CategoryInput, CategoryOrder, CategoryPatch, TourInput, TourPatch, can, newId, nowIso, slugify, sortCategories, z, type Category, type Media, type Site, type Tour } from '@makana/core';
 import { contentTypeFor, type Platform } from '@makana/platform';
 import { P, body, badRequest, conflict, forbidden, need, notFound, sanitizeHtml, unsafeSvg, withAccount, type Env } from '../lib.ts';
+import { keepOldAddress } from '../sites.ts';
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/svg+xml']);
 const MAX_MEDIA = 20 * 1024 * 1024;
@@ -20,12 +21,7 @@ async function redirectAllSites(p: Platform, a: string, kind: 'tour' | 'category
   const sites = await p.db.list<Site>(P.sites(a));
   for (const s of sites) {
     const prefix = kind === 'tour' ? s.tourPrefix : s.categoryPrefix;
-    const r: Redirect = { id: newId(10), from: `/${prefix}/${from}`, to: `/${prefix}/${to}`, createdAt: nowIso() };
-    const existing = await p.db.list<Redirect>(P.redirects(a, s.id), { where: [['from', '==', r.from]] });
-    for (const e of existing) await p.db.delete(P.redirect(a, s.id, e.id));
-    // A redirect that pointed at the old URL now points straight at the new one.
-    for (const e of await p.db.list<Redirect>(P.redirects(a, s.id), { where: [['to', '==', r.from]] })) await p.db.update(P.redirect(a, s.id, e.id), { to: r.to });
-    await p.db.set(P.redirect(a, s.id, r.id), r);
+    await keepOldAddress(p, a, s.id, `/${prefix}/${from}`, `/${prefix}/${to}`);
   }
 }
 
@@ -82,18 +78,54 @@ export function catalogRoutes(p: Platform) {
   /* ---------- categories ---------- */
   r.get('/categories', need('catalog'), async (c) => {
     const list = await p.db.list<Category>(P.categories(c.get('account').id));
-    return c.json(list.sort((x, y) => x.name.localeCompare(y.name)));
+    return c.json(sortCategories(list));
   });
   r.post('/categories', need('catalog', 'full'), async (c) => {
     const a = c.get('account').id;
     const b = await body(c, CategoryInput.partial({ slug: true }));
     const now = nowIso();
+    const all = await p.db.list<Category>(P.categories(a));
     const cat = CategoryInput.parse({ ...b, slug: await uniqueSlug(p, P.categories(a), b.slug || b.name) }) as unknown as Category;
+    // A new category goes last; dragging rows on the Categories page moves it.
+    cat.position = all.reduce((m, x) => Math.max(m, (x.position ?? 0) + 1), 0);
     cat.id = newId(12);
     cat.createdAt = now;
     cat.updatedAt = now;
     await p.db.set(P.category(a, cat.id), cat);
     return c.json(cat, 201);
+  });
+  /**
+   * Each website's category address prefix (#22), for the Categories page's Page address column and URL pattern card.
+   * Readable with catalog access alone, since teammates who can't see Websites still see the addresses.
+   */
+  r.get('/categories/prefixes', need('catalog'), async (c) => {
+    const sites = await p.db.list<Site>(P.sites(c.get('account').id));
+    return c.json(sites.sort((x, y) => x.createdAt.localeCompare(y.createdAt)).map((s) => ({ id: s.id, name: s.name, categoryPrefix: s.categoryPrefix, tourPrefix: s.tourPrefix })));
+  });
+  /**
+   * The new order of categories (#22), first to last. Categories missing from `ids` keep their order after the listed
+   * ones. Only the categories whose position changed are written (and so count as changes to publish).
+   */
+  r.post('/categories/order', need('catalog', 'full'), async (c) => {
+    const a = c.get('account').id;
+    const { ids } = await body(c, CategoryOrder);
+    const all = sortCategories(await p.db.list<Category>(P.categories(a)));
+    const byId = new Map(all.map((x) => [x.id, x]));
+    const unknown = ids.find((id) => !byId.has(id));
+    if (unknown) throw notFound('Category not found');
+    const listed = [...new Set(ids)];
+    const order = [...listed.map((id) => byId.get(id)!), ...all.filter((x) => !listed.includes(x.id))];
+    const now = nowIso();
+    const out: Category[] = [];
+    for (const [i, x] of order.entries()) {
+      if ((x.position ?? 0) === i && x.position != null) {
+        out.push(x);
+        continue;
+      }
+      await p.db.update(P.category(a, x.id), { position: i, updatedAt: now });
+      out.push({ ...x, position: i, updatedAt: now });
+    }
+    return c.json(out);
   });
   r.patch('/categories/:id', need('catalog', 'full'), async (c) => {
     const a = c.get('account').id;

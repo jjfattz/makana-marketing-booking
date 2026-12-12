@@ -199,8 +199,9 @@ for (const x of SAMPLE_ADDONS) {
 
 const catId: Record<string, string> = {};
 for (const c of sampleCategories('sample')) {
-  const { id, createdAt: _c, updatedAt: _u, tourOrder: _o, ...rest } = c;
-  const made = await call(owner, 'POST', `${A}/categories`, { ...rest, tourOrder: [], image: rest.image ? { ...rest.image, src: swap(rest.image.src) } : null });
+  // Made in the mockup's order, so each new one goes last and `position` comes out 0, 1, 2 … (#22).
+  const { id, createdAt: _c, updatedAt: _u, tourOrder: _o, position: _p, ...rest } = c;
+  const made = await call(owner, 'POST', `${A}/categories`, { ...rest, tourOrder: [], image: rest.image ? { ...rest.image, src: swap(rest.image.src) } : null, gallery: rest.gallery.map((g) => ({ ...g, src: swap(g.src) })) });
   catId[id] = made.id;
 }
 const tourId: Record<string, string> = {};
