@@ -326,6 +326,12 @@ async function makeSite(name: string, handle: string, custom: { host: string; ww
     // The Overview tab's Analytics card, as in the mockup: GA4 connected, Meta pixel not. A made-up ID that says it's
     // sample data, so pages viewed locally don't report to someone's real property.
     await call(owner, 'PATCH', S, { analytics: { ga4: 'G-SAMPLE0001', metaPixel: '' } });
+    // The home page's search settings, as in the mockup's editor page panel (#21). Set before the first publish, so
+    // they're in every build and don't add to "Publish N changes".
+    const home = (await call<{ id: string; path: string }[]>(owner, 'GET', `${S}/pages`)).find((x) => x.path === '/')!;
+    await call(owner, 'PATCH', `${S}/pages/${home.id}`, {
+      seo: { title: 'Home | Kai Ocean Adventures', description: 'Small-group sailing, snorkel and whale watch tours from Kewalo Basin Harbor in Honolulu. Free cancellation up to 24 hours before.' }
+    });
   }
   await call(owner, 'PUT', `${S}/menus/main-menu`, { handle: 'main-menu', title: 'Main menu', items: SAMPLE_MENUS.main });
   await call(owner, 'PUT', `${S}/menus/footer`, { handle: 'footer', title: 'Footer menu', items: SAMPLE_MENUS.footer });

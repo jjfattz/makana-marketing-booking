@@ -1,8 +1,13 @@
 /**
  * The theme editor, full screen. Visual mode edits template JSON, section groups and theme settings with a
  * live preview rendered by the API; Code mode edits the theme's files. Both write the same files.
+ *
+ * Visual mode saves by itself (#21, like the mockup's "All changes saved"): a second after the last change the
+ * template, groups, theme settings and the page's own settings (title, address, visibility, SEO) are written.
+ * Saving never changes the live site; only Publish does, and auto-publish skips a site whose theme has changes
+ * waiting (`autoPublish` in services/api/src/sites.ts), so a half-finished edit can't go live on its own.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useAccount } from '../App.tsx';
 import { ApiError, api, get, type Category, type CheckIssue, type Menu, type Page, type Site, type Tour } from '../api.ts';
 import { Btn, Callout, ErrorBox, Field, Icon, IconBtn, Loading, Modal, PopMenu, type MenuEntry, useAction, useConfirm, useLoad, useRoute, useToast } from '../ui.tsx';
@@ -45,6 +50,24 @@ interface Boot {
   css: string;
 }
 type Device = 'desktop' | 'tablet' | 'phone';
+/** The page's own settings, edited in the right panel when nothing is selected. Saved with PATCH /pages/:id. */
+type PageForm = Pick<Page, 'title' | 'path' | 'status' | 'seo'>;
+/** Desktop previews render at this width and are scaled down to fit, so themes lay out as on a real desktop. */
+const DESKTOP_WIDTH = 1280;
+/** Quiet time after the last change before the editor saves. */
+const AUTOSAVE_MS = 1000;
+
+const pageForm = (p?: Page): PageForm | null => (p ? { title: p.title, path: p.path, status: p.status, seo: { ...p.seo } } : null);
+/** The fields that differ, as a PATCH body, or null when nothing changed. */
+const pagePatch = (f: PageForm | null, saved: PageForm | null): Partial<PageForm> | null => {
+  if (!f || !saved) return null;
+  const out: Partial<PageForm> = {};
+  if (f.title !== saved.title) out.title = f.title;
+  if (f.path !== saved.path) out.path = f.path;
+  if (f.status !== saved.status) out.status = f.status;
+  if (JSON.stringify(f.seo) !== JSON.stringify(saved.seo)) out.seo = f.seo;
+  return Object.keys(out).length ? out : null;
+};
 
 const clone = <T,>(x: T): T => structuredClone(x);
 
@@ -96,7 +119,9 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
   const toast = useToast();
   const run = useAction();
   const confirm = useConfirm();
-  const { site, ed, pages, tours, categories, menus, links } = boot;
+  const { site, ed, tours, categories, menus, links } = boot;
+  // Kept here so a page saved from the right panel shows its new title and address in the page picker.
+  const [pages, setPages] = useState<Page[]>(boot.pages);
   const full = can('websites', 'full');
   const live = ed.theme.role === 'main';
   const rev = useRef(ed.theme.rev);
@@ -116,7 +141,15 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
     return { tpl: null, groups, settings: ed.settingsData ?? { current: {} }, css: boot.css };
   }, [ed, boot.css]);
   const [doc, setDoc] = useState<Doc>(initial);
-  const [saved, setSaved] = useState<Doc>(initial);
+  // The saved copy lives in a ref as well, so a save that starts right after another sees what that one wrote.
+  const [saved, setSavedState] = useState<Doc>(initial);
+  const savedRef = useRef<Doc>(initial);
+  const setSaved = (v: Doc | ((d: Doc) => Doc)) => {
+    savedRef.current = typeof v === 'function' ? v(savedRef.current) : v;
+    setSavedState(savedRef.current);
+  };
+  const docRef = useRef(doc);
+  docRef.current = doc;
   const [tplMeta, setTplMeta] = useState<{ file: string; inherited: boolean; liquid: boolean } | null>(null);
   const [tplError, setTplError] = useState<string | null>(null);
   const undo = useRef<Doc[]>([]);
@@ -147,7 +180,34 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
   const dirtyGroups = Object.keys(doc.groups).filter((g) => JSON.stringify(doc.groups[g]) !== JSON.stringify(saved.groups[g]));
   const dirtySettings = JSON.stringify(doc.settings) !== JSON.stringify(saved.settings);
   const dirtyCss = doc.css !== saved.css;
-  const dirty = dirtyTpl || dirtyGroups.length > 0 || dirtySettings || dirtyCss;
+
+  /* ---------- the page's own settings ---------- */
+  const [pf, setPf] = useState<PageForm | null>(() => pageForm(page));
+  const [pfSaved, setPfSavedState] = useState<PageForm | null>(() => pageForm(page));
+  const pfSavedRef = useRef(pfSaved);
+  const setPfSaved = (v: PageForm | null) => {
+    pfSavedRef.current = v;
+    setPfSavedState(v);
+  };
+  const pfRef = useRef(pf);
+  pfRef.current = pf;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const tplRef = useRef(tplName);
+  tplRef.current = tplName;
+  // The address is only sent when you leave the field, so typing it doesn't add a redirect for every letter.
+  const [pathDraft, setPathDraft] = useState(page?.path ?? '');
+  const [pageRev, setPageRev] = useState(0);
+  useEffect(() => {
+    const f = pageForm(page);
+    setPf(f);
+    setPfSaved(f);
+    setPathDraft(page?.path ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page?.id]);
+  useEffect(() => setPathDraft(pf?.path ?? ''), [pf?.path]);
+  const dirtyPage = pagePatch(pf, pfSaved) != null;
+  const dirty = dirtyTpl || dirtyGroups.length > 0 || dirtySettings || dirtyCss || dirtyPage;
 
   const update = useCallback((fn: (d: Doc) => Doc, key = '') => {
     setDoc((d) => {
@@ -179,25 +239,71 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
 
   /* ---------- saving ---------- */
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  // Someone else saved the theme since it was opened: stop saving until the editor is reloaded.
+  const [conflict, setConflict] = useState(false);
   const [issues, setIssues] = useState<CheckIssue[] | null>(null);
-  const save = async (): Promise<boolean> => {
-    if (!dirty) return true;
-    setStatus('saving');
-    try {
-      if (dirtyTpl && doc.tpl) rev.current = (await api<{ rev: number }>('PUT', `${T}/template?name=${encodeURIComponent(tplName)}`, { json: doc.tpl, rev: rev.current })).rev;
-      for (const g of dirtyGroups) rev.current = (await api<{ rev: number }>('PUT', `${T}/group?name=${encodeURIComponent(g)}`, { json: doc.groups[g], rev: rev.current })).rev;
-      if (dirtySettings || dirtyCss) rev.current = (await api<{ rev: number }>('PUT', `${T}/settings`, { data: doc.settings, rev: rev.current, ...(dirtyCss ? { css: doc.css } : {}) })).rev;
-      setSaved(doc);
-      if (tplMeta?.inherited && dirtyTpl) setTplMeta({ ...tplMeta, inherited: false, file: `templates/${tplName}.json` });
-      setStatus('saved');
-      return true;
-    } catch (e) {
-      setStatus('error');
-      if (e instanceof ApiError && e.status === 409) toast('Someone else saved this theme since you opened it. Reload to get their changes, then make yours again.', 'alert');
-      else toast((e as Error).message, 'alert');
-      return false;
-    }
+  const saving = useRef<Promise<boolean> | null>(null);
+  /** Saves everything that changed. A call during a save waits for it, then saves whatever changed meanwhile. */
+  const save = (): Promise<boolean> => {
+    if (saving.current) return saving.current.then(() => save());
+    const p = saveNow().finally(() => {
+      saving.current = null;
+    });
+    saving.current = p;
+    return p;
   };
+  const saveNow = async (): Promise<boolean> => {
+    const d = docRef.current;
+    const s = savedRef.current;
+    const name = tplRef.current;
+    const pg = pageRef.current;
+    const f = pfRef.current;
+    const patch = pg ? pagePatch(f, pfSavedRef.current) : null;
+    const dTpl = JSON.stringify(d.tpl) !== JSON.stringify(s.tpl);
+    const dGroups = Object.keys(d.groups).filter((g) => JSON.stringify(d.groups[g]) !== JSON.stringify(s.groups[g]));
+    const dSettings = JSON.stringify(d.settings) !== JSON.stringify(s.settings);
+    const dCss = d.css !== s.css;
+    if (!dTpl && !dGroups.length && !dSettings && !dCss && !patch) return true;
+    setStatus('saving');
+    if (dTpl || dGroups.length || dSettings || dCss) {
+      try {
+        if (dTpl && d.tpl) rev.current = (await api<{ rev: number }>('PUT', `${T}/template?name=${encodeURIComponent(name)}`, { json: d.tpl, rev: rev.current })).rev;
+        for (const g of dGroups) rev.current = (await api<{ rev: number }>('PUT', `${T}/group?name=${encodeURIComponent(g)}`, { json: d.groups[g], rev: rev.current })).rev;
+        if (dSettings || dCss) rev.current = (await api<{ rev: number }>('PUT', `${T}/settings`, { data: d.settings, rev: rev.current, ...(dCss ? { css: d.css } : {}) })).rev;
+        setSaved(d);
+        if (dTpl) setTplMeta((m) => (m?.inherited ? { ...m, inherited: false, file: `templates/${name}.json` } : m));
+      } catch (e) {
+        setStatus('error');
+        if (e instanceof ApiError && e.status === 409) {
+          setConflict(true);
+          toast('Someone else saved this theme since you opened it. Reload to get their changes, then make yours again.', 'alert');
+        } else toast((e as Error).message, 'alert');
+        return false;
+      }
+    }
+    if (pg && f && patch) {
+      try {
+        const next = await api<Page>('PATCH', `${S}/pages/${pg.id}`, patch);
+        setPfSaved(f);
+        setPages((list) => list.map((x) => (x.id === next.id ? next : x)));
+        setPageRev((n) => n + 1);
+      } catch (e) {
+        setStatus('error');
+        // A refused address (taken, or not allowed) goes back to the saved one, so it isn't sent again.
+        if (patch.path) setPf((x) => (x ? { ...x, path: pfSavedRef.current?.path ?? x.path } : x));
+        toast((e as Error).message, 'alert');
+        return false;
+      }
+    }
+    setStatus('saved');
+    return true;
+  };
+  useEffect(() => {
+    if (!full || conflict || mode !== 'visual' || !dirty) return;
+    const t = setTimeout(() => void save(), AUTOSAVE_MS);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, pf, full, conflict, mode, dirty]);
   const publish = async () => {
     if (!(await save())) return;
     try {
@@ -216,15 +322,14 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
       else toast((e as Error).message, 'alert');
     }
   };
+  /** Saves before moving on; if that fails, asks before dropping the changes. */
+  const saveOrAsk = async () =>
+    !dirty || !full || (await save()) || (await confirm({ title: 'Leave without saving?', body: 'Your latest changes couldn’t be saved and will be lost.', ok: 'Leave', danger: true }));
   const leave = async (to: string) => {
-    if (dirty && !(await confirm({ title: 'Leave without saving?', body: 'Your changes since the last save will be lost.', ok: 'Leave', danger: true }))) return;
-    go(to);
+    if (await saveOrAsk()) go(to);
   };
   const switchTo = async (params: string) => {
-    if (dirtyTpl) {
-      const ok = await confirm({ title: 'Save your changes first?', body: 'You changed this page. Save before opening another one.', ok: 'Save and continue' });
-      if (!ok || !(await save())) return;
-    }
+    if (!(await saveOrAsk())) return;
     setSel(null);
     go(`${base}/websites/${site.id}/themes/${ed.theme.id}/editor?${params}`, true);
   };
@@ -269,7 +374,8 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
       clearTimeout(t);
       ctl.abort();
     };
-  }, [mode, doc.tpl, doc.groups, doc.settings, doc.css, tplName, page?.id, sampleTour, sampleCat, kind, T]);
+    // pageRev: the page's title or SEO was saved, and the server renders from the saved page.
+  }, [mode, doc.tpl, doc.groups, doc.settings, doc.css, tplName, page?.id, sampleTour, sampleCat, kind, T, pageRev]);
 
   /* ---------- keyboard ---------- */
   useEffect(() => {
@@ -459,11 +565,21 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
             <button type="button" className="icon-btn" title="Redo (⇧⌘Z)" aria-label="Redo" onClick={doRedo} disabled={!redo.current.length}>
               <Icon n="undo" cls="flip" />
             </button>
-            <span className="ed-status">{status === 'saving' ? 'Saving…' : dirty ? 'Unsaved changes' : status === 'saved' ? 'All changes saved' : status === 'error' ? 'Not saved' : ''}</span>
             {full && (
-              <Btn onClick={save} disabled={!dirty} busy={status === 'saving'}>
-                Save
-              </Btn>
+              <span className="ed-status" role="status">
+                {conflict || (status === 'error' && dirty) ? (
+                  <>
+                    Not saved{' '}
+                    <button type="button" className="link" onClick={() => (conflict ? reload() : void save())}>
+                      {conflict ? 'Reload' : 'Retry'}
+                    </button>
+                  </>
+                ) : status === 'saving' || dirty ? (
+                  'Saving…'
+                ) : (
+                  'All changes saved'
+                )}
+              </span>
             )}
           </>
         )}
@@ -758,6 +874,78 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
     </>
   );
 
+  /** The mockup's page panel: title, address, visibility, then search engines with a result preview. */
+  const pageSettings = (pg: Page, f: PageForm) => {
+    const set = (x: Partial<PageForm>) => setPf((cur) => (cur ? { ...cur, ...x } : cur));
+    const commitPath = () => {
+      const v = pathDraft.trim();
+      if (!v || v === f.path) return setPathDraft(f.path);
+      set({ path: v.startsWith('/') ? v : `/${v}` });
+    };
+    const host = site.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    // Harbor's <title>: the SEO title (or the page title), then " · site name" unless it's already in there.
+    const base = f.seo.title.trim() || f.title;
+    const serpTitle = base.includes(site.name) ? base : `${base} · ${site.name}`;
+    return (
+      <fieldset disabled={!full} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        <div className="ins-g">
+          <div className="ins-gh">Page</div>
+          <Field label="Title">
+            <input className="in" value={f.title} onChange={(e) => set({ title: e.target.value })} />
+          </Field>
+          <Field label="Address" hint={pg.path === '/' ? 'The home page is always at /.' : pg.system ? 'This page is part of every site, so its address can’t change.' : 'Changing it adds a 301 redirect from the old address.'}>
+            <input
+              className="in"
+              value={pathDraft}
+              readOnly={pg.system}
+              onChange={(e) => setPathDraft(e.target.value)}
+              onBlur={commitPath}
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), commitPath())}
+            />
+          </Field>
+          <Field label="Visibility" hint={pg.system ? 'Always published: this page is part of every site. Password-protected pages are planned.' : 'Password-protected pages are planned.'}>
+              <div className="seg ed-seg">
+                {(
+                  [
+                    ['published', 'Published'],
+                    ['draft', 'Draft']
+                  ] as const
+                ).map(([k, l]) => (
+                  <button key={k} type="button" className={f.status === k ? 'on' : ''} aria-pressed={f.status === k} disabled={pg.system && k === 'draft'} onClick={() => set({ status: k })}>
+                    {l}
+                  </button>
+                ))}
+                <button type="button" disabled title="Planned">
+                  Password
+                </button>
+              </div>
+            </Field>
+        </div>
+        <div className="ins-g">
+          <div className="ins-gh">Search engines</div>
+          <Field label="SEO title">
+            <input className="in" value={f.seo.title} placeholder={f.title} onChange={(e) => set({ seo: { ...f.seo, title: e.target.value } })} />
+          </Field>
+          <Field label="Meta description">
+            <textarea className="ta" style={{ minHeight: 70 }} value={f.seo.description} onChange={(e) => set({ seo: { ...f.seo, description: e.target.value } })} />
+          </Field>
+          <label className="ins-ck">
+            <input type="checkbox" className="cb" checked={f.seo.noindex} onChange={(e) => set({ seo: { ...f.seo, noindex: e.target.checked } })} />
+            <span>Hide from search engines</span>
+          </label>
+          <div className="serp">
+            <cite>
+              {host}
+              {f.path === '/' ? '' : f.path.replace(/\//g, ' › ')}
+            </cite>
+            <b>{serpTitle}</b>
+            <p>{f.seo.description.trim() || 'Add a description so search results show something useful.'}</p>
+          </div>
+        </div>
+      </fieldset>
+    );
+  };
+
   const inspector = () => {
     if (!sel || !selected) {
       return (
@@ -775,6 +963,14 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
             <Icon n="info" cls="sm" />
             <span>Click a section in the preview or in the list to change it. Drag sections in the list to reorder them.</span>
           </p>
+          {page && pf ? pageSettings(page, pf) : (kind === 'tour' || kind === 'category') && (
+            <div className="ins-g">
+              <div className="ins-gh">{kind === 'tour' ? 'Tour pages' : 'Category pages'}</div>
+              <p className="notice">
+                Every {kind} uses <b>{tplName}.json</b>. Each {kind}’s own SEO title and description are on {kind === 'tour' ? 'its Pages & SEO tab' : 'the category'}.
+              </p>
+            </div>
+          )}
           <div className="ins-g">
             <div className="ins-gh">Code</div>
             <div className="ins-code">
@@ -1013,7 +1209,7 @@ function EditorInner({ boot, reload, T, S, mode, setMode, q }: { boot: Boot; rel
               {rendering && <span className="ed-urlnote">Updating…</span>}
               {kind === 'tour' && <span className="ed-urlnote">{tours.find((t) => t.id === sampleTour)?.name}</span>}
             </div>
-            <PreviewFrames html={preview?.html ?? null} sel={sel} onSelect={(s) => s && setSel(s)} groupNames={Object.keys(doc.groups)} />
+            <PreviewFrames html={preview?.html ?? null} sel={sel} onSelect={(s) => s && setSel(s)} groupNames={Object.keys(doc.groups)} width={device === 'desktop' ? DESKTOP_WIDTH : null} />
           </div>
         </main>
         <aside className="ed-right">
@@ -1053,8 +1249,23 @@ const moveIn = (arr: string[], from: number, to: number) => {
 /**
  * Two iframes take turns so the preview doesn't flash while typing: the new HTML loads in the hidden one,
  * which then scrolls to where you were and swaps in. Frames are sandboxed without same-origin access.
+ *
+ * With `width` (desktop), the frames lay out at that width and are scaled down to fit the canvas, so the theme's
+ * desktop breakpoints apply (Harbor collapses its header below 990 px) even when the canvas is narrower.
  */
-function PreviewFrames({ html, sel, onSelect, groupNames }: { html: string | null; sel: Selection | null; onSelect: (s: Selection | null) => void; groupNames: string[] }) {
+function PreviewFrames({ html, sel, onSelect, groupNames, width }: { html: string | null; sel: Selection | null; onSelect: (s: Selection | null) => void; groupNames: string[]; width: number | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const scale = width && size && size.w > 0 && size.w < width ? size.w / width : 1;
+  const frameStyle: CSSProperties | undefined =
+    width && size ? { width: scale < 1 ? width : '100%', height: scale < 1 ? size.h / scale : '100%', transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: '0 0' } : undefined;
   const frames = [useRef<HTMLIFrameElement>(null), useRef<HTMLIFrameElement>(null)];
   const [front, setFront] = useState(0);
   const pending = useRef<number | null>(null);
@@ -1100,10 +1311,10 @@ function PreviewFrames({ html, sel, onSelect, groupNames }: { html: string | nul
   }, [sel?.id, sel?.block, sel?.where.kind, front]);
 
   return (
-    <div className="ed-frames">
+    <div className="ed-frames" ref={box}>
       {html == null && <Loading label="Rendering the preview…" />}
       {frames.map((ref, i) => (
-        <iframe key={i} ref={ref} title={i === front ? 'Page preview' : 'Next preview'} sandbox="allow-scripts" className={i === front ? 'on' : ''} aria-hidden={i !== front} tabIndex={i === front ? 0 : -1} />
+        <iframe key={i} ref={ref} title={i === front ? 'Page preview' : 'Next preview'} sandbox="allow-scripts" className={i === front ? 'on' : ''} style={frameStyle} aria-hidden={i !== front} tabIndex={i === front ? 0 : -1} />
       ))}
     </div>
   );
