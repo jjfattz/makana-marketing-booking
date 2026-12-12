@@ -52,8 +52,10 @@ wave under it, over **MAKANA** in navy capitals and **MARKETING** in spaced smal
 The dashboard shows the crown with the white MAKANA MARKETING wordmark beside it in the open sidebar, the crown
 alone in small spots, and the whole lockup on the sign-in and request-access pages
 (see "The Makana logo" in `docs/build-plan.md`). The product is still called Makana in the dashboard's wording.
-The designer's file is `docs/brand/makana-logo-source.png`. Still wanted from the designer: an SVG, and a square
-crown-only version for app icons.
+The designer's file is `docs/brand/makana-logo-source.png`. The owner asked for a vector version on 2026-12-11:
+`docs/brand/makana-logo.svg` and the other SVGs (including a square crown for app icons) are traced from that PNG by
+`scripts/make-logo-svg.py`. The public website uses them; the dashboard still uses the PNGs. A vector straight from the
+designer would still be the most exact master if one ever turns up.
 
 ## Platform admin: one app, a separate workspace
 

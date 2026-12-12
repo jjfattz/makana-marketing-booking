@@ -174,7 +174,7 @@ Makana is a Stripe Connect platform: each business gets an Express connected acc
 for connected accounts (needed for separate charges and transfers). In the Stripe dashboard:
 
 1. Turn on Connect with Express accounts, and set the platform's branding (name Makana, the crown icon from
-   `apps/website/brand/makana-mark.png`, navy `#13283f`), which Stripe shows during onboarding. In the account's
+   `apps/dashboard/public/apple-touch-icon.png`, a square PNG, which Stripe takes; navy `#13283f`), which Stripe shows during onboarding. In the account's
    business and public details, set the website to `https://makanamarketing.com`, the support email to
    `hello@makanamarketing.com`, and the privacy policy and terms to `https://makanamarketing.com/privacy` and
    `https://makanamarketing.com/terms`. The terms include the Stripe Connected Account Agreement wording Stripe asks

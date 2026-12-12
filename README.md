@@ -60,5 +60,5 @@ npm run build     # the dashboard's static build, in apps/dashboard/dist
 | `packages/themes` | The Liquid theme engine, theme check, publishing, and the Harbor theme |
 | `infra` | Google Cloud deployment (Terraform, Dockerfile). Not applied yet: see `infra/README.md` |
 | `docs` | `build-plan.md` (status, what's left, conventions, decisions), `product-notes.md`. Agent rules are in `AGENTS.md` (loaded by `CLAUDE.md`) |
-| `scripts` | `dev.ts`, `seed.ts`, `make-staff.ts`, `website.ts` (previews `apps/website`; its test is in `scripts/test/`), `compare/` (screenshots of dashboard pages next to the mockup), `make-logo-assets.py` (cuts the logo files out of `docs/brand/makana-logo-source.png`) |
+| `scripts` | `dev.ts`, `seed.ts`, `make-staff.ts`, `website.ts` (previews `apps/website`; its test is in `scripts/test/`), `compare/` (screenshots of dashboard pages next to the mockup), `make-logo-assets.py` (cuts the logo PNGs out of `docs/brand/makana-logo-source.png`), `make-logo-svg.py` (traces the same PNG into the SVG logo files) |
 | `mockup` | The original clickable mockup (vanilla JS) |
