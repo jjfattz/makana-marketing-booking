@@ -137,8 +137,11 @@ estimated. `README.md`, `docs/product-notes.md` and `infra/README.md` change in 
 what they cover. If nothing needs changing, the PR description says why. The full checklist is in `AGENTS.md`, which
 `CLAUDE.md` loads; the pull request template repeats it.
 
-**After a pull request is open**, the session waits for the merge (a check every 30 seconds for 2 minutes, then it
-waits for the user to say "merged"), pulls `main` into the local checkout and runs the safe follow-up steps. When the
+**After a pull request is open**, the session finishes its turn first, with its summary, so the user sees the task is
+done; the merge checks (every 30 seconds for 2 minutes) run as a background command that wakes the session when
+they end, never in the foreground, where the session would look busy and the user wouldn't merge (the user's rule,
+2026-12-11). If it hasn't merged by then, the session waits for the user to say "merged". Once it's merged, it pulls
+`main` into the local checkout and runs the safe follow-up steps. When the
 sample data changed, the session reseeds the `main` checkout itself (`npm run seed -- --reset`, stopping and restarting
 `npm run dev` around it) instead of only recommending it. Risky steps, such as deploying, go to the user as detailed
 instructions. Details in `AGENTS.md`.

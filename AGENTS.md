@@ -34,10 +34,23 @@ top.
 
 A pull request isn't the end of the task. Once it's open (or you've pushed more commits to it):
 
-1. **Wait and check every 30 seconds, for 2 minutes**: `gh pr view <n> --json state,mergedAt`, 4 checks in all. Run the
-   loop in the background or with a monitor if the shell won't sleep in the foreground.
-2. **Not merged after 2 minutes?** Stop checking. Say the pull request is waiting, and do nothing more until the user
-   tells you it's "merged". Then check once yourself and carry on from step 3.
+1. **Finish the task first, then wait in the background.** The 2 minutes start *after* you've told the user you're
+   done, because the user only merges once they see the task is finished. Waiting in the foreground keeps the session
+   showing "working" the whole time, so the user never gets the signal and the wait is wasted (the user's rule,
+   2026-12-11). In this order:
+   1. Start the checks as a **background** command (`run_in_background`), never a foreground loop or sleep. It checks
+      every 30 seconds, 4 checks in all, and stops early once the pull request has merged:
+
+      ```sh
+      for i in 1 2 3 4; do sleep 30; s=$(gh pr view <n> --json state -q .state); echo "check $i: $s"; [ "$s" = MERGED ] && break; done
+      ```
+
+   2. **End your turn straight away** with the summary for the user: what changed, the pull request link, and that
+      you'll pull it into local `main` once it's merged. Ending the turn is what marks the task done. The background
+      command keeps running and wakes the session when it finishes.
+2. **When the background checks finish**: if the pull request merged, carry on from step 3. If it hasn't, say in one
+   line that it's still waiting, and do nothing more until the user tells you it's "merged". Then check once yourself
+   and carry on from step 3.
 3. **Once it's merged**, bring it into local `main`:
    - Find the checkout that has `main` (`git worktree list`; usually the main folder of the repository). If it's clean,
      run `git -C <that folder> pull --ff-only origin main`. If it has uncommitted changes or the pull isn't a
