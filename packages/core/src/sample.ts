@@ -155,7 +155,7 @@ function bookingFields(id: string, price: number, times: string[], cap: number, 
 }
 
 
-export const SAMPLE_CATEGORIES: (Omit<Category, 'createdAt' | 'updatedAt'> & { art: string })[] = [
+export const SAMPLE_CATEGORIES: (Omit<Category, 'createdAt' | 'updatedAt' | 'position' | 'gallery'> & { art: string })[] = [
   { id: 'sailing', name: 'Sailing & sunset', slug: 'sailing-tours', status: 'published', description: 'Catamaran sails off Waikiki, from morning cruises to sunset with mai tais.', sort: 'manual', tourOrder: ['sunset', 'charter'], template: '', seo: { title: '', description: '', noindex: false }, art: 'sunset' },
   { id: 'snorkel', name: 'Snorkel & dive', slug: 'snorkel-tours', status: 'published', description: 'Every snorkel and dive trip we run, from turtle reefs to night dives with manta rays.', sort: 'manual', tourOrder: ['turtle', 'manta'], template: '', seo: { title: '', description: '', noindex: false }, art: 'reef' },
   { id: 'land', name: 'Land & hiking', slug: 'hiking-and-island-tours', status: 'published', description: 'Sunrise hikes and island drives with local guides.', sort: 'manual', tourOrder: [], template: '', seo: { title: '', description: '', noindex: false }, art: 'ridge' },
@@ -298,8 +298,15 @@ export function sampleTours(imageBase: string, now = NOW): Tour[] {
     updatedAt: now
   }));
 }
+/** The mockup's category galleries (#22): [art, alt text]. The other categories have none. */
+const CATEGORY_GALLERY: Record<string, [string, string][]> = {
+  snorkel: [['reef', 'Green sea turtle over the reef'], ['night', 'Manta ray under the lights at night'], ['island', 'Snorkelers off the coast']],
+  sailing: [['sunset', 'Catamaran sails at sunset'], ['whale', 'Humpback whale tail beside the boat']]
+};
+/** Sample categories in the mockup's order (`position` 0, 1, 2 …), with image URLs built from a base. */
 export function sampleCategories(imageBase: string, now = NOW): Category[] {
-  return SAMPLE_CATEGORIES.map(({ art, ...c }) => ({ ...c, image: { src: `${imageBase}/${art}.svg`, alt: c.name, width: 1600, height: 1000 }, createdAt: now, updatedAt: now }));
+  const img = (art: string, alt: string) => ({ src: `${imageBase}/${art}.svg`, alt, width: 1600, height: 1000 });
+  return SAMPLE_CATEGORIES.map(({ art, ...c }, position) => ({ ...c, image: img(art, c.name), gallery: (CATEGORY_GALLERY[c.id] ?? []).map(([a, alt]) => img(a, alt)), position, createdAt: now, updatedAt: now }));
 }
 
 /** The add-on library. Prices in cents; image is a placeholder art name. */

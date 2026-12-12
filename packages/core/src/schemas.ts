@@ -167,6 +167,13 @@ export const Category = z.object({
   status: z.enum(['published', 'hidden']).default('published'),
   description: text(4000).default(''),
   image: ImageRef.nullable().optional(),
+  /** A strip of photos on the category page (#22), `category.images` in themes. Optional. */
+  gallery: z.array(ImageRef).max(24).default([]),
+  /**
+   * Where the category comes in the account's order (#22): 0 first. Set by dragging rows on the Categories page
+   * (`POST /categories/order`); lists, menus made for new sites and themes' `categories` follow it. Ties sort by name.
+   */
+  position: z.number().int().min(0).default(0),
   sort: z.enum(['manual', 'name', 'price-asc', 'price-desc', 'newest']).default('manual'),
   /** Manual order. Tours in the category but missing here sort after these. */
   tourOrder: z.array(z.string()).default([]),
@@ -419,6 +426,13 @@ export const TourInput = Tour.omit({ id: true, createdAt: true, updatedAt: true 
 export const TourPatch = patchOf(TourInput);
 export const CategoryInput = Category.omit({ id: true, createdAt: true, updatedAt: true });
 export const CategoryPatch = patchOf(CategoryInput);
+/** The whole new order of categories, first to last (#22). */
+export const CategoryOrder = z.object({ ids: z.array(z.string()).max(500) });
+
+/** Categories in the account's order (#22): by `position`, then by name. Returns a new array. */
+export function sortCategories<T extends Pick<Category, 'name'> & { position?: number }>(list: T[]): T[] {
+  return [...list].sort((x, y) => (x.position ?? 0) - (y.position ?? 0) || x.name.localeCompare(y.name));
+}
 export const SiteInput = z.object({ name: text(120).min(1), handle: handleString.optional() });
 export const SitePatch = patchOf(Site.pick({ name: true, tours: true, tourPrefix: true, categoryPrefix: true, locale: true, security: true, analytics: true, autoPublish: true }));
 export const DomainInput = z.object({ host: z.string().trim().min(1).max(260), www: z.boolean().default(true) });

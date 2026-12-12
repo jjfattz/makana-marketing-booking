@@ -25,13 +25,13 @@ relative imports end in `.ts`). Locally everything runs in one process with an i
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (116 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (119 tests).
 
 | Area | State |
 |---|---|
 | Brand: the Makana crown logo | Built (2026-12-11). In the open sidebar, the crown mark followed by the white MAKANA MARKETING wordmark (`.brand-word` in `App.tsx`, added the same day at the owner's request); in the icon rail, the crown alone. The crown mark (`Logo` in `apps/dashboard/src/ui.tsx`) also in the workspace switcher, the HQ menu item and the setup page; the full MAKANA MARKETING lockup (`LogoFull`) on the sign-in page (white lettering, over the photo) and the request-access page; the crown as the favicon and Apple touch icon. Same in the mockup. See "The Makana logo" under Decisions |
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
-| Tours (list, editor with all tabs), categories, media | Built and compared with the mockup |
+| Tours (list, editor with all tabs), categories, media | Built and compared with the mockup. Categories (#22, `apps/dashboard/src/pages/Categories.tsx`) has the mockup's table (drag handle, category with main image, tour count and gallery photo count, page address, Published / Hidden), the URL pattern card and the callout; dragging a row or pressing ↑ / ↓ on its handle sets the order websites list categories in; the drawer has the mockup's main image and gallery. See "Category order, gallery and URL prefix" below |
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The **Embeds tab** (#19, `EmbedsTab` in `Websites.tsx`): the script tag with the account handle, the calendar and book button with copyable snippets (the tour grid and cart are labelled Planned, #55), a live preview of the real `<makana-calendar>` in the site's theme colours, and **Allowed sites** (add a domain, optionally credited to a reseller partner; remove), which the booking API enforces (see "Embeds and allowed sites" below). The **Deploys tab** (#20, `DeploysTab` in `Websites.tsx`; it was called Publishing): every build with its Live or Failed pill, what it changed and who (or "Auto · tour change"), the build time and when; **Roll back** and **Roll forward** with the mockup's confirm dialog on the newest 10 builds, which point the site's addresses at that build's files without rebuilding; and the **Publish catalog changes automatically** toggle. The header's Publish button opens the **publish dialog**, which follows the build's real steps. Menus are a card on Pages & URLs now (the mockup has no Menus tab); `?tab=menus` and `?tab=publishing` still land on the right tabs. See "Deploys, rollbacks and auto-publish" below. The **visual editor** (#21, `apps/dashboard/src/editor/Editor.tsx`) was compared with the mockup's `#editor-main`: with nothing selected the right panel is the mockup's page panel (title, address, visibility Published / Draft with Password labelled planned, SEO title, meta description, Hide from search engines and a search-result preview; tour and category templates point to each tour's Pages & SEO tab); the desktop preview lays out at 1280 px and is scaled to fit, so Harbor shows its full header instead of the ☰ button; and the editor saves by itself, with the mockup's "Saving…" / "All changes saved" in the top bar instead of a Save button (see "The visual editor saves by itself" below) |
 | Custom domains (`services/api/src/domains.ts`, Domains & SSL tab) | Built (#7). Connect a domain (and its www), the records to add with found / not found per record, Check again, "Email these to my web person", checks every few minutes from the job runner, then a Google-managed certificate in the load balancer's certificate map, then live. Domains table (primary, redirects, free address) with SSL and DNS status, Make primary, Remove, Force HTTPS and HSTS. "Domain or SSL problem" alerts; HQ's domain list and Retry API. Locally DNS and certificates are simulated (see "Custom domains" below). Planned: pointing nameservers to Makana. Never run against real Certificate Manager yet |
 | Website visits (`services/api/src/visits.ts`) | Built (#8). Every published page sends one cookie-free beacon with its path; bots, headless browsers, framed pages (editor, previews) and pages not served from the site's own live hosts don't count. Counted in memory and written in batches per site and day (`stats/{day}` with `pages`). Booking rate is website orders ÷ visits, per site and per page (the page the guest booked on). `GET /sites/traffic` (Websites list columns) and `GET /sites/:s/traffic` (KPIs, visits per day, top pages, for the Overview tab, #18). Reports' "By website" reads the same days. Sample history from the seed. Unique visitors and referrers aren't counted |
@@ -61,7 +61,7 @@ For each dashboard page: screenshot it next to the mockup (below), port the mock
 it look right, and keep the honesty rule. Issues labelled `beta` are needed before the beta launch.
 
 **Already matching the mockup** (only data differences): Overview, the Websites list, the website page's header, Overview, Embeds and Deploys tabs, Point of sale, Orders, the order page, Bookings,
-Customers, Tours, Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests, Accounts, Domains & services, Support, Plans & fees and Audit log, the website editor (#21), and Settings and the tour
+Customers, Tours, Categories (#22), Partners & resale, Promotions, Reports, Notifications, Request access, HQ Platform overview, Access requests, Accounts, Domains & services, Support, Plans & fees and Audit log, the website editor (#21), and Settings and the tour
 editor (checked earlier).
 
 ### Beta blockers
@@ -109,7 +109,10 @@ editor (checked earlier).
     pages are labelled planned in the page panel; they need a password on the page and a check in `services/edge`.
 
 ### Catalog and polish
-18. Categories: drag to reorder, URL pattern, page address column. #22
+18. ~~Categories: drag to reorder, URL pattern, page address column~~ Done (#22). Small differences left from the
+    comparison, no issue yet: the mockup's drawer puts Sort tours by and Visibility side by side and has drag handles
+    and thumbnails on the tours in a category (the product uses ↑ / ↓ buttons), and its Sort options include "Best
+    selling", which the product doesn't have.
 19. Small fixes from the comparison (customer sort, relative times, tax label, spacing). #23
 
 ### Later
@@ -543,4 +546,24 @@ the screenshots. Needs Google Chrome (set
   - The seed gives the main site a history like the mockup's, by real publishes: v1 first publish, v2 the FAQ page by
     Marcus Bell, v3 a Whale Watch Cruise edit published automatically, v4 (live) the Sunset Sail tour and About page by
     Leilani. v1–v3 are dated 6 days, 3 days and 26 hours back.
+- **Category order, gallery and URL prefix** (#22; `Categories.tsx`, `/categories/*` in
+  `services/api/src/routes/catalog.ts`, `keepOldAddress` and `movePrefix` in `services/api/src/sites.ts`).
+  - **Order**: each category has `position` (0 first). A new category goes last; `POST /categories/order` with
+    `{ ids }` (first to last) rewrites positions, and writes only the categories whose place changed, so a drag counts
+    as changes to those categories for "Publish N changes" and auto-publish. `sortCategories` in
+    `packages/core/src/schemas.ts` (position, then name) is used by `GET /categories`, `siteData` (so themes'
+    `categories`, tiles and filters follow it), the main menu made for a new site and the editor's link list.
+    Existing menus aren't reordered: menus are edited by hand, so the callout says "on your websites" rather than the
+    mockup's "in site navigation". Categories saved before #22 have no `position`, which sorts as 0, then by name.
+  - **Gallery**: `category.gallery` (up to 24 photos), `category.images` in themes; Harbor's Category section shows it
+    as a carousel strip (setting "Show the category's gallery", on by default). Alt text comes from the photo in
+    Media; the drawer says how many are missing it.
+  - **URL prefix**: still per website (`site.categoryPrefix`). The card on Categories shows one field when every
+    website uses the same prefix (saving sets it on all of them, one `PATCH /sites/:s` each) and one per website when
+    they differ. Only teammates with Websites edit access can change it. `GET /categories/prefixes` gives each site's
+    prefixes with catalog access alone, so the Page address column (the first website's prefix) works for every role.
+    Changing `tourPrefix` or `categoryPrefix` on `PATCH /sites/:s` now redirects every tour or category page's old
+    address to the new one and repoints menu links (`movePrefix`); the two prefixes must differ and the new one can't
+    already hold one of the site's own pages. `keepOldAddress` also drops a redirect away from the new address, so
+    changing a prefix or slug back and forth never leaves a page unreachable.
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

@@ -146,6 +146,7 @@ export interface AccountInfo {
   permissions: Record<string, Level>;
 }
 export interface ImageRef {
+  mediaId?: string;
   src: string;
   alt: string;
   width?: number;
@@ -188,6 +189,9 @@ export interface Category {
   status: 'published' | 'hidden';
   description: string;
   image?: ImageRef | null;
+  gallery: ImageRef[];
+  /** The account's order, 0 first (#22). */
+  position: number;
   sort: string;
   tourOrder: string[];
   template: string;

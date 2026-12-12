@@ -1,5 +1,5 @@
 /** Site logic shared by routes: creating sites, the data themes render with, publishing, rollbacks and auto-publish. */
-import { isReservedHandle, newId, nowIso, slugify, type Account, type Category, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type Theme, type Tour } from '@makana/core';
+import { isReservedHandle, newId, nowIso, slugify, sortCategories, type Account, type Category, type Deploy, type Menu, type MenuItem, type Page, type Redirect, type Site, type Theme, type Tour } from '@makana/core';
 import type { Platform } from '@makana/platform';
 import { buildSite, checkTheme, type SiteData } from '@makana/themes';
 import { P, HttpError, badRequest, conflict } from './lib.ts';
@@ -78,7 +78,8 @@ export async function createSite(p: Platform, store: ThemeStore, account: Accoun
   const base = await store.ensureLibrary('harbor');
   const theme: Theme = { id: newId(12), name: 'Harbor', role: 'main', base, files: {}, rev: 0, createdAt: now, updatedAt: now, updatedBy: by };
   site.mainThemeId = theme.id;
-  const cats = await p.db.list<Category>(P.categories(account.id), { where: [['status', '==', 'published']] });
+  // The main menu lists categories in the account's order (#22).
+  const cats = sortCategories(await p.db.list<Category>(P.categories(account.id), { where: [['status', '==', 'published']] }));
   const menus: Menu[] = [
     {
       handle: 'main-menu',
@@ -124,8 +125,8 @@ export async function siteData(p: Platform, account: Account, site: Site): Promi
       phone: account.phone
     },
     tours,
-    // Only categories that have a tour on this site.
-    categories: categories.filter((c) => tours.some((t) => t.categoryIds.includes(c.id)) || !tourIds.size),
+    // Only categories that have a tour on this site, in the account's order (#22).
+    categories: sortCategories(categories).filter((c) => tours.some((t) => t.categoryIds.includes(c.id)) || !tourIds.size),
     pages: pages.sort((x, y) => (x.path === '/' ? -1 : y.path === '/' ? 1 : x.path.localeCompare(y.path))),
     menus
   };
@@ -272,6 +273,41 @@ export async function restoreVersion(p: Platform, account: Account, siteId: stri
   });
   await syncHosts(p, a, siteId);
   return { ...target, status: 'live', restored };
+}
+
+/**
+ * Keeps an old address working after a tour or category moves (a new slug, or a new URL prefix on the site): a
+ * redirect from the old path to the new one, replacing any redirect already from that path, and redirects that pointed
+ * at the old path now point straight at the new one.
+ */
+export async function keepOldAddress(p: Platform, a: string, siteId: string, from: string, to: string): Promise<void> {
+  if (from === to) return;
+  for (const e of await p.db.list<Redirect>(P.redirects(a, siteId), { where: [['from', '==', from]] })) await p.db.delete(P.redirect(a, siteId, e.id));
+  for (const e of await p.db.list<Redirect>(P.redirects(a, siteId), { where: [['to', '==', from]] })) await p.db.update(P.redirect(a, siteId, e.id), { to });
+  // Nothing should redirect away from the new address, or the page would be unreachable.
+  for (const e of await p.db.list<Redirect>(P.redirects(a, siteId), { where: [['from', '==', to]] })) await p.db.delete(P.redirect(a, siteId, e.id));
+  const r: Redirect = { id: newId(10), from, to, createdAt: nowIso() };
+  await p.db.set(P.redirect(a, siteId, r.id), r);
+}
+
+/**
+ * A site's tour or category URL prefix changed (#22): every tour or category page's old address redirects to its new
+ * one, and menu links to the old addresses point at the new ones.
+ */
+export async function movePrefix(p: Platform, a: string, siteId: string, kind: 'tour' | 'category', from: string, to: string): Promise<void> {
+  if (from === to) return;
+  const items = await p.db.list<{ slug: string }>(kind === 'tour' ? P.tours(a) : P.categories(a));
+  const menus = await p.db.list<Menu>(P.menus(a, siteId));
+  const touched = new Set<Menu>();
+  for (const { slug } of items) {
+    const [old, next] = [`/${from}/${slug}`, `/${to}/${slug}`];
+    await keepOldAddress(p, a, siteId, old, next);
+    for (const m of menus) {
+      const [list, changed] = repointMenu(m.items, old, next);
+      if (changed) (m.items = list), touched.add(m);
+    }
+  }
+  for (const m of touched) await p.db.update(P.menu(a, siteId, m.handle), { items: m.items });
 }
 
 /** Menu items pointing at an old path now point at the new one. */

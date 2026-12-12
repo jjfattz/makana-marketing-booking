@@ -127,6 +127,8 @@ export function categoryDrop(c: Category, site: SiteInfo, tourDrops: Map<string,
     url: categoryUrl(site, c),
     description: c.description,
     image: imageDrop(c.image),
+    // The category's gallery (#22), shown as a strip of photos by Harbor's Category section.
+    images: (c.gallery ?? []).map(imageDrop).filter(Boolean),
     tours: keyed(list, 'handle'),
     tours_count: list.length,
     template_suffix: c.template.startsWith('category.') ? c.template.slice(9) : '',

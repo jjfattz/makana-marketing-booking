@@ -5,6 +5,13 @@
     {%- endif -%}
     <h1 class="section-title">{{ section.settings.heading | default: category.name | escape }}</h1>
     {%- if section.settings.show_description and category.description != blank %}<div class="rte"><p>{{ category.description | escape | newline_to_br }}</p></div>{% endif -%}
+    {%- if section.settings.show_gallery and category.images.size > 0 -%}
+      <div class="gallery gallery--carousel">
+        {%- for image in category.images -%}
+          <div class="gallery__item media">{% render 'image', image: image, sizes: '(min-width: 990px) 33vw, 50vw' %}</div>
+        {%- endfor -%}
+      </div>
+    {%- endif -%}
     {%- if category.tours.size > 0 -%}
       <div class="grid" style="--cols: {{ section.settings.columns }}">
         {%- for tour in category.tours %}{% render 'tour-card', tour: tour %}{% endfor -%}
@@ -39,6 +46,13 @@
       "id": "show_image",
       "label": "Show the category image",
       "default": false
+    },
+    {
+      "type": "checkbox",
+      "id": "show_gallery",
+      "label": "Show the category's gallery",
+      "info": "The photos added to the category's gallery in Categories",
+      "default": true
     },
     {
       "type": "select",

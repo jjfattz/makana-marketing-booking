@@ -58,6 +58,9 @@ test('Harbor renders every template without issues', async () => {
   assert.match(home.html, /--bg: #0f3b4c/);
   const cat = await r.renderPage(cases[3]);
   assert.match(cat.html, /Turtle Canyon Snorkel/);
+  // The category's gallery (#22) is a strip of photos with their alt text.
+  assert.match(cat.html, /class="gallery gallery--carousel"/);
+  assert.match(cat.html, /alt="Manta ray under the lights at night"/);
   assert.match(cat.html, /Manta Ray Night Snorkel/);
 });
 

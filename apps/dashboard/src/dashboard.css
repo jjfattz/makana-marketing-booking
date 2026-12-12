@@ -96,3 +96,12 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 
 /* editor page panel (#21): Visibility options that aren't available (Password is planned; system pages can't be drafts) */
 .ed-seg button[disabled] { opacity: .45; cursor: not-allowed; }
+
+/* Categories (#22): the drag handle column, the row being dragged, and the line where it will land. */
+.cat-tbl .grip-cell { width: 1%; }
+.cat-tbl .grip-btn { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: grab; }
+.cat-tbl .grip-btn:hover, .cat-tbl .grip-btn:focus-visible { background: var(--panel-2); color: var(--ink); }
+.cat-tbl tr.dragging { opacity: .4; }
+.cat-tbl tr.drop-b td { box-shadow: inset 0 2px 0 var(--accent); }
+.cat-tbl tr.drop-a td { box-shadow: inset 0 -2px 0 var(--accent); }
+.cat-tbl code { font-size: 12.5px; }
