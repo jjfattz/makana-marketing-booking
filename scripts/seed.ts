@@ -498,7 +498,7 @@ async function someone(r: () => number, source: string, at: string): Promise<Cus
   let l = pick(r, LAST);
   while (TAKEN.has(`${f} ${l}`)) [f, l] = [pick(r, FIRST), pick(r, LAST)];
   personN++;
-  const c = await booking.findOrCreateCustomer(p, a, { name: `${f} ${l}`, email: `${ascii(f)}.${ascii(l)}${personN}@example.com`, phone: `(${pick(r, AREA)}) 555-${String(1000 + Math.floor(r() * 8999)).slice(0, 4)}`, source, marketing: r() < 0.6, tags: r() < 0.08 ? ['Kamaʻāina'] : [] }, at);
+  const c = await booking.findOrCreateCustomer(p, a, { name: `${f} ${l}`, email: `${ascii(f)}.${ascii(l)}${personN}@example.com`, phone: `(${pick(r, AREA)}) 555-${String(1000 + Math.floor(r() * 8999)).slice(0, 4)}`, source, marketing: r() < 0.6, tags: r() < 0.14 ? ['Kamaʻāina'] : [] }, at);
   pool.push(c);
   return c;
 }
@@ -719,6 +719,16 @@ console.log(`Placing ${plan.length} orders…`);
 for (const s of plan) await s.run();
 
 for (const c of await p.db.list<Customer>(P.customers(a))) await booking.refreshCustomer(p, a, c.id);
+// Tags like the mockup's customer list (#23): Repeat for 2+ orders, VIP for $1,500+ spent. The 12 mockup customers
+// keep the tags they were given above.
+{
+  const mockup = new Set(Object.values(cust).map((c) => c.id));
+  for (const c of await p.db.list<Customer>(P.customers(a))) {
+    if (mockup.has(c.id)) continue;
+    const tags = [...c.tags, ...(c.orders > 1 ? ['Repeat'] : []), ...(c.ltv >= 150_000 ? ['VIP'] : [])];
+    if (tags.length > c.tags.length) await p.db.update(P.customer(a, c.id), { tags });
+  }
+}
 
 // The Zapier endpoint's latest order.paid: tried 14, 13 and 8 minutes ago (HTTP 503 each time), next try in 22 minutes.
 {
@@ -1018,6 +1028,21 @@ const HQ_AUDIT: [string, string, number][] = [
 for (const [who, what, m] of HQ_AUDIT) {
   const id = `${(NOW - m * 60_000).toString(36)}${newId(6)}`;
   await p.db.set(P.hqAudit(id), { id, who, uid: '', what, ip: '', at: ago(m) });
+}
+
+// Guests in the middle of checking out on the website (#23): real seat holds on two of today's later departures, so
+// Overview and Bookings show "18/24 · 2 held" like the mockup. Like any hold they run out after the account's hold
+// time (15 minutes), so they show for a while after seeding and then the seats go back on sale. Made last, so the
+// clock starts when the seed finishes.
+{
+  const at = Date.now();
+  const holdMs = (await booking.settingsOf(p, a)).checkout.holdMinutes * 60_000;
+  const later = (await booking.departures(p, a, TODAY)).filter((d) => !d.tour.unit && !d.closed && instant(d.date, d.time, TZ) > at + 60 * 60_000 && d.cap - d.booked >= 3);
+  for (const [i, d] of [later[0], later[later.length - 1]].filter((d, j, all) => d && all.indexOf(d) === j).entries()) {
+    const id = newId(20);
+    const started = at - (2 + i * 3) * 60_000;
+    await p.db.set(P.hold(a, id), { id, tourId: d!.tourId, session: d!.key, date: d!.date, time: d!.time, seats: 2 - i, until: new Date(started + holdMs).toISOString(), createdAt: new Date(started).toISOString() });
+  }
 }
 
 if (p.db instanceof MemoryStore) await p.db.flush();

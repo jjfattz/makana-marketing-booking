@@ -17,6 +17,7 @@ import {
   nowIso,
   patchOf,
   taxRateOf,
+  timeAgo,
   z,
   type DayKey,
   type Notification,
@@ -149,7 +150,7 @@ export function growRoutes(p: Platform) {
     const attention: { ic: string; tone: string; title: string; sub: string; href: string; amount?: number }[] = [];
     for (const o of awaiting.slice(0, 3)) {
       const opened = o.payLink?.openedAt;
-      attention.push({ ic: 'link', tone: 'warn', title: o.approval?.status === 'waiting' ? 'Reservation waiting for approval' : 'Payment link not paid yet', sub: `#${o.id} · ${o.customer.name}${opened ? ` · opened ${Math.max(1, Math.round((now - Date.parse(opened)) / 6e4))} min ago` : o.payLink ? ' · not opened yet' : ''}`, href: `/orders/${o.id}`, amount: o.totals.total });
+      attention.push({ ic: 'link', tone: 'warn', title: o.approval?.status === 'waiting' ? 'Reservation waiting for approval' : 'Payment link not paid yet', sub: `#${o.id} · ${o.customer.name}${opened ? ` · opened ${timeAgo(opened, now)}` : o.payLink ? ' · not opened yet' : ''}`, href: `/orders/${o.id}`, amount: o.totals.total });
     }
     for (const d of week.filter((x) => !x.tour.unit && x.cap && x.booked / x.cap >= 0.9 && x.date <= addDays(today, 2)).slice(0, 2)) {
       attention.push({ ic: 'alert', tone: 'accent', title: `${d.tour.name} almost full`, sub: `${d.date === today ? 'Today' : fmtDate(d.date)} ${d.time} · ${Math.max(0, d.cap - d.booked)} seats left · turn on the waitlist or add a session`, href: `/tours/${d.tourId}?tab=availability` });

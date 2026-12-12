@@ -208,6 +208,7 @@ export const Customer = z.object({
   note: text(4000).default(''),
   orders: z.number().int().default(0),
   ltv: z.number().int().default(0),
+  /** When they last placed an order (ISO time, the newest order's createdAt); '' if never. Not the tour date. */
   lastBooking: z.string().default(''),
   createdAt: isoDate,
   updatedAt: isoDate
@@ -259,6 +260,8 @@ export const Order = z.object({
   lines: z.array(OrderLine),
   totals: z.object({ sub: z.number().int(), add: z.number().int(), fees: z.number().int(), adjust: z.number().int(), discount: z.number().int(), tax: z.number().int(), total: z.number().int(), guests: z.number().int() }),
   taxRate: z.number(),
+  /** The tax rates behind taxRate when the order was placed, by name ("Hawaii GET", 0.04712), for the tax line. */
+  taxes: z.array(z.object({ name: z.string(), rate: z.number() })).default([]),
   paid: z.number().int().default(0),
   refunded: z.number().int().default(0),
   depositPct: z.number().default(0),

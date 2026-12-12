@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testPlatform } from '@makana/platform';
-import { addDays, dayIn, instant, sampleTours, type Booking, type Order } from '@makana/core';
+import { addDays, dayIn, instant, sampleTours, taxLabel, type Booking, type Order } from '@makana/core';
 import { createApi, runJobs, userForEmail, P } from '../src/app.ts';
 
 const p = testPlatform(mkdtempSync(join(tmpdir(), 'makana-booking-')));
@@ -135,6 +135,18 @@ test('a tour with its own tax rate is charged that rate, also next to other tour
   } finally {
     await call('PATCH', `${A}/settings`, owner, { taxes });
   }
+});
+
+test('orders keep their tax rates by name, and a customer’s last booking is when they ordered, not the tour date (#23)', async () => {
+  const made = await call('POST', `${A}/orders`, owner, { customer: { name: 'Pua Kalani', email: 'pua@example.com' }, lines: [line('11:00', { adult: 1 })], pay: 'cash' });
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  const o = made.json.order;
+  const rate = (await call('GET', `${A}/settings`, owner)).json.settings.taxes.rates.find((r: any) => r.on);
+  assert.deepEqual(o.taxes, [{ name: rate.name, rate: 0.04712 }]);
+  assert.equal(taxLabel(o), `${rate.name} 4.712%`);
+  const c = (await call('GET', `${A}/customers?q=pua`, owner)).json.rows[0];
+  assert.equal(c.lastBooking, o.createdAt, 'the tour is 3 days ahead, but they booked just now');
+  assert.ok(DAY > dayIn('Pacific/Honolulu'));
 });
 
 test('scheduled jobs: each reminder goes out once, thank-yous follow the tour, and expired payment links raise an alert', async () => {
