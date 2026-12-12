@@ -19,7 +19,7 @@ real data. Where a mockup feature isn't real yet, the product says so ("planned"
 | `apps/dashboard` | The admin dashboard (React + Vite), built to static files for a bucket | Cloud Storage behind the load balancer |
 | `apps/website` | Makana's public website at makanamarketing.com (#31): plain HTML and `site.css`, no build step | Cloud Storage behind the load balancer |
 | `infra/` | Terraform, the service Dockerfile and the deploy guide for Google Cloud | |
-| `scripts/` | `dev.ts` (everything locally on one port, plus the job runner), `seed.ts` (sample business), `make-staff.ts`, `website.ts` (`npm run website`, previews `apps/website` on :8790; its test is `scripts/test/website.test.ts`), `compare/` (mockup screenshots), `make-logo-assets.py` (cuts the logo files from the designer's PNG) | your machine |
+| `scripts/` | `dev.ts` (everything locally on one port, plus the job runner), `seed.ts` (sample business), `make-staff.ts`, `website.ts` (`npm run website`, previews `apps/website` on :8790; its test is `scripts/test/website.test.ts`), `make-logo-svg.py` (the vector logo, traced from the PNG), `compare/` (mockup screenshots), `make-logo-assets.py` (cuts the logo files from the designer's PNG) | your machine |
 
 TypeScript throughout. Services run their `.ts` files directly on Node 24 (type stripping, so only erasable syntax;
 relative imports end in `.ts`). Locally everything runs in one process with an in-memory database saved to `.data/`.
@@ -30,7 +30,7 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 
 | Area | State |
 |---|---|
-| Brand: the Makana crown logo | Built (2026-12-11). In the open sidebar, the crown mark followed by the white MAKANA MARKETING wordmark (`.brand-word` in `App.tsx`, added the same day at the owner's request); in the icon rail, the crown alone. The crown mark (`Logo` in `apps/dashboard/src/ui.tsx`) also in the workspace switcher, the HQ menu item and the setup page; the full MAKANA MARKETING lockup (`LogoFull`) on the sign-in page (white lettering, over the photo) and the request-access page; the crown as the favicon and Apple touch icon. Same in the mockup. See "The Makana logo" under Decisions |
+| Brand: the Makana crown logo | Built (2026-12-11). In the open sidebar, the crown mark followed by the white MAKANA MARKETING wordmark (`.brand-word` in `App.tsx`, added the same day at the owner's request); in the icon rail, the crown alone. The crown mark (`Logo` in `apps/dashboard/src/ui.tsx`) also in the workspace switcher, the HQ menu item and the setup page; the full MAKANA MARKETING lockup (`LogoFull`) on the sign-in page (white lettering, over the photo) and the request-access page; the crown as the favicon and Apple touch icon. Same in the mockup. Vector (SVG) versions of every file, traced from the PNG, are in `apps/dashboard/public/brand/` and used by the public website (`scripts/make-logo-svg.py`). See "The Makana logo" under Decisions |
 | Sign-in, workspaces, roles and permissions | Built. Email codes, 7 roles, per-area view/edit levels (`packages/core/src/roles.ts`), API keys (`sk_test_…`/`sk_live_…`) that act as a role |
 | Tours (list, editor with all tabs), categories, media | Built and compared with the mockup. Categories (#22, `apps/dashboard/src/pages/Categories.tsx`) has the mockup's table (drag handle, category with main image, tour count and gallery photo count, page address, Published / Hidden), the URL pattern card and the callout; dragging a row or pressing ↑ / ↓ on its handle sets the order websites list categories in; the drawer has the mockup's main image and gallery. See "Category order, gallery and URL prefix" below |
 | Websites: sites, pages, menus, redirects, Liquid themes, visual and code editors, publishing, edge | Built (milestone 1). The list is the mockup's preview cards (#16, `Websites` in `apps/dashboard/src/pages/Websites.tsx`): a browser frame in the main theme's colours with the home page's hero art (`themePreview` in `packages/themes/src/preview.ts`, sent as `preview` by `GET /sites`), name, Live / Setting up, the address with a lock or the domain's SSL / DNS pill, pages in the live build (`deploy.pages`), visits and booking rate for 30 days (#8), version and when published, and the "Add a website" card, which opens the same create dialog as before. Analytics (#17): Google Analytics 4 and Meta pixel IDs per site on the site page's Overview tab (the mockup's Analytics card), their tags in the `<head>` of every published page, and a purchase event with the order's value from the Makana checkout (see "Website analytics" below). The site page (#18, `SitePage` in `Websites.tsx`) has the mockup's header (Live / Setting up and SSL pills above the name; the address, live version and when; Visit site; "Publish N changes" from `GET /sites/:s/status`) and opens on the **Overview tab**: KPIs (visits, booking rate and revenue for 30 days with the change from the 30 days before; Largest paint labelled Planned), visits per day, top pages, the Health card from real checks and the Analytics card; a site that isn't live gets the mockup's callout pointing to Domains & SSL, and opens on Domains & SSL while its domain is still connecting (see "Website Overview tab" below). The **Embeds tab** (#19, `EmbedsTab` in `Websites.tsx`): the script tag with the account handle, the calendar and book button with copyable snippets (the tour grid and cart are labelled Planned, #55), a live preview of the real `<makana-calendar>` in the site's theme colours, and **Allowed sites** (add a domain, optionally credited to a reseller partner; remove), which the booking API enforces (see "Embeds and allowed sites" below). The **Deploys tab** (#20, `DeploysTab` in `Websites.tsx`; it was called Publishing): every build with its Live or Failed pill, what it changed and who (or "Auto · tour change"), the build time and when; **Roll back** and **Roll forward** with the mockup's confirm dialog on the newest 10 builds, which point the site's addresses at that build's files without rebuilding; and the **Publish catalog changes automatically** toggle. The header's Publish button opens the **publish dialog**, which follows the build's real steps. Menus are a card on Pages & URLs now (the mockup has no Menus tab); `?tab=menus` and `?tab=publishing` still land on the right tabs. See "Deploys, rollbacks and auto-publish" below. The **visual editor** (#21, `apps/dashboard/src/editor/Editor.tsx`) was compared with the mockup's `#editor-main`: with nothing selected the right panel is the mockup's page panel (title, address, visibility Published / Draft with Password labelled planned, SEO title, meta description, Hide from search engines and a search-result preview; tour and category templates point to each tour's Pages & SEO tab); the desktop preview lays out at 1280 px and is scaled to fit, so Harbor shows its full header instead of the ☰ button; and the editor saves by itself, with the mockup's "Saving…" / "All changes saved" in the top bar instead of a Save button (see "The visual editor saves by itself" below) |
@@ -125,21 +125,24 @@ editor (checked earlier).
     apart needs call tracking, which isn't planned yet (no issue).
 
 ### Later
-20. Website forms (Harbor's Inquiry form and Newsletter signup) are only saved (`accounts/{a}/submissions`): nothing
+20. **A polished, complete, SEO'd, fast, mobile-first makanamarketing.com** to replace the #31 placeholder: product,
+    pricing (with real prices from the plans), comparison, help-article, developer-docs and blog pages, all static on
+    Cloud Storage, with Lighthouse budgets. The owner's decisions (2026-12-11) are in the issue. #68
+21. Website forms (Harbor's Inquiry form and Newsletter signup) are only saved (`accounts/{a}/submissions`): nothing
     emails inquiries to the section's "Send inquiries to" address, signups don't reach Customers, and no dashboard page
     lists them. The Harbor docs say so. #65
-21. Public status page at status.makanamarketing.com, which HQ's Domains & services button will open. #38
-22. Nightly export of the audit logs to BigQuery, a retention period, and the staff member's user id on each HQ
+22. Public status page at status.makanamarketing.com, which HQ's Domains & services button will open. #38
+23. Nightly export of the audit logs to BigQuery, a retention period, and the staff member's user id on each HQ
     entry. The page labels the export Planned. #45
-23. Read-only support mode: staff in a business's account can only look until they give a reason, and each change
+24. Read-only support mode: staff in a business's account can only look until they give a reason, and each change
     goes in the business's audit log with it. Today support mode has Admin access. #40
-24. Logo source files: the logo files are cut from a 1536×1024 PNG on white. A vector (SVG) or a large transparent
-    PNG from the designer, plus a square crown-only version, would give sharper small sizes; re-run
-    `scripts/make-logo-assets.py` (or swap the files) when they arrive. No issue yet.
-25. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
+25. ~~Logo source files: a vector logo and a square crown version~~ Done: traced from the PNG by
+    `scripts/make-logo-svg.py` (see "The Makana logo" below). Not yet used by the dashboard and mockup, which keep the
+    PNGs; switching them is a small change if wanted. A designer's own vector would still be more exact than a trace.
+26. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
     from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
     policies, annual plan billing and a public pricing page (HQ's plan dialog), and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
-26. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
+27. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
     current" below). After opening a pull request, wait for the merge and pull it into local `main` (see "After you
     open a pull request" in `AGENTS.md`); deploying and anything else risky is done by the user from detailed steps.
 
@@ -211,6 +214,19 @@ the screenshots. Needs Google Chrome (set
   `docs/brand/makana-logo-source.png`; `scripts/make-logo-assets.py` cuts it into transparent PNGs in
   `apps/dashboard/public/brand/` (copied to `mockup/assets/brand/`) plus `favicon.png` and `apple-touch-icon.png`.
   Its header says how to run it (Pillow and NumPy in a throwaway venv; the project doesn't depend on Python).
+  - **The vector logo** (2026-12-11, at the owner's request; the designer never sent one). `scripts/make-logo-svg.py`
+    traces the same PNG layer by layer into SVG: the gold crown (a metallic linear gradient whose stops are sampled
+    from the original along the angle that fits its sheen best, 60°), the white hibiscus, the teal wave (gradient),
+    the navy lettering and the gold rules. Outlines are rebuilt, not just traced: long edges become exact straight
+    lines meeting in sharp corners (near-horizontal and near-vertical ones snapped to 0° / 90°), tiny steps at corners
+    are collapsed, and curves are smooth; MARKETING's R and G use potrace's own curves. Files:
+    `docs/brand/makana-logo.svg` (master), and in `apps/dashboard/public/brand/` `makana-logo.svg`,
+    `makana-logo-reversed.svg`, `makana-mark.svg`, `makana-mark-square.svg` (the square version the designer was asked
+    for) and `makana-wordmark-white.svg`, plus `apps/dashboard/public/favicon.svg`; copies go to `apps/website/`. 5–16 KB
+    each. It's a faithful trace, not the designer's master: the gold has a little less contrast than the PNG's sheen,
+    and the 41px-tall MARKETING letters are slightly soft when zoomed far in. The public website uses the SVGs; the
+    dashboard and mockup still use the PNGs. Re-run it (Pillow, NumPy and potracer in a throwaway venv) if the source
+    PNG changes.
   - **Versions by size.** The stacked lockup is too wide and its lettering too small for the 38px sidebar slot (and
     the icon rail is 76px wide), so small spots use the **crown mark**, and the **full lockup** is used only where
     there's room: the sign-in page and the request-access pages. The setup checklist page keeps the mark and
@@ -627,8 +643,9 @@ the screenshots. Needs Google Chrome (set
     Stripe's Connected Account Agreement paragraph. They don't name the legal entity, governing law or retention
     periods, which only the owner can decide; a lawyer should review them before launch. Update them when the product
     starts collecting something new.
-  - **Brand files** are copies of `apps/dashboard/public/brand/` (mark, white wordmark, reversed lockup) and the
-    favicons; re-copy them when `scripts/make-logo-assets.py` is re-run. Colours come from the logo (navy `#13283f`,
+  - **Brand files** are the vector logo's SVGs (mark, white wordmark, reversed lockup and `favicon.svg`), copied into
+    `apps/website/` by `scripts/make-logo-svg.py`, plus `favicon.png` and `apple-touch-icon.png` copied from
+    `apps/dashboard/public/`. Colours come from the logo (navy `#13283f`,
     gold `#c9a24a`, teal `#1f8a8a`); fonts are the dashboard's (Inter, Schibsted Grotesk, from Google Fonts, which the
     privacy policy mentions).
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

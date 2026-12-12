@@ -44,7 +44,7 @@ pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
 .top { background: var(--navy); color: #fff; }
 .top .wrap { display: flex; align-items: center; gap: 24px; min-height: 68px; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
-.brand img.mark { width: 40px; height: 40px; object-fit: contain; }
+.brand img.mark { width: auto; height: 40px; }
 .brand img.word { width: 150px; }
 .top nav { display: flex; gap: 20px; margin-left: auto; align-items: center; flex-wrap: wrap; }
 .top nav a { color: #dfe6ee; text-decoration: none; font-size: 15px; font-weight: 500; }
