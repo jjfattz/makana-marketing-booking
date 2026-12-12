@@ -28,9 +28,22 @@ Done in #7: the bare `makana.marketing` and `www.makana.marketing` redirect (301
 `api`, `admin`, `help`, `support`, `mail`, `status`, `login`, `makana`, `makana-help` and the rest of
 `RESERVED_HANDLES` in `packages/core/src/util.ts`) can't be chosen as a free address.
 
-Still to do before launch (#31):
-- Build the public website at `makanamarketing.com`; nothing in this repo serves it yet.
-- Authenticate `makanamarketing.com` in SendGrid (SPF, DKIM, DMARC) and add the deploy's DNS records at Namecheap.
+**The public website** (#31, 2026-12-11) is `apps/website`: static pages (home, `/help`, `/support`,
+`/docs/themes/harbor`, `/privacy`, `/terms`) on a bucket behind the same load balancer, not a site built on Makana.
+That choice keeps Makana's own front door working even if the site-hosting part of the product breaks, and needs no
+account or theme of its own. `www.makanamarketing.com` redirects to the bare domain; `/request-access` and `/sign-in`
+redirect to the dashboard. The home page sends businesses to the request-access form (Makana is invite-only, with a
+30-day trial and no public pricing yet). Support is by Help & support in the dashboard or `hello@makanamarketing.com`.
+
+Still to do before launch (#66), all by the owner from the steps in `infra/README.md`:
+- Authenticate `makanamarketing.com` in SendGrid (SPF, DKIM, DMARC) and set up the `hello@` forward ("Email:
+  makanamarketing.com in SendGrid").
+- Add the deploy's DNS records at Namecheap ("DNS at Namecheap"), Stripe's branding and public details ("Stripe"),
+  and check Firebase Auth's authorized domains.
+- **Have the privacy policy and terms reviewed by a lawyer.** They're plain-language drafts written from what the
+  product really does (data, providers, the Stripe Connected Account Agreement wording), and they leave out what only
+  the owner can decide: the legal entity's name and address, governing law and where disputes go, and exact retention
+  periods after an account closes.
 
 ## Brand
 

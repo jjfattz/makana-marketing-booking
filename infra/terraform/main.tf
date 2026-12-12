@@ -145,6 +145,27 @@ resource "google_storage_bucket_iam_member" "dashboard_public_read" {
   member = "allUsers"
 }
 
+# Makana's public website at makanamarketing.com (apps/website, #31): static pages, served through the load balancer
+# and Cloud CDN like the dashboard. Each page is also uploaded without "/index.html" (help/index.html as "help"), so
+# /help is served as it is instead of being redirected to /help/; see "The public website" in infra/README.md.
+resource "google_storage_bucket" "website" {
+  name                        = "${var.project_id}-website"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "inherited"
+  website {
+    main_page_suffix = "index.html"
+    not_found_page   = "404.html"
+  }
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_storage_bucket_iam_member" "website_public_read" {
+  bucket = google_storage_bucket.website.name
+  role   = "roles/storage.objectViewer"
+  member = "allUsers"
+}
+
 # ---------- secrets (values are added by hand, never in Terraform) ----------
 
 resource "google_secret_manager_secret" "secrets" {

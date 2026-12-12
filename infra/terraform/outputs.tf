@@ -1,5 +1,5 @@
 output "load_balancer_ip" {
-  description = "Point A records for the app, API and site domains (and *.site_domain) here."
+  description = "Point A records for the main domain and its www, the app, API and site domains (and *.site_domain) here."
   value       = google_compute_global_address.lb.address
 }
 
@@ -8,11 +8,16 @@ output "load_balancer_ipv6" {
   value       = google_compute_global_address.lb_v6.address
 }
 
+locals {
+  # Every host name that points at the load balancer.
+  lb_hosts = [var.main_domain, "www.${var.main_domain}", var.app_domain, var.api_domain, var.site_domain, "*.${var.site_domain}"]
+}
+
 output "dns_records" {
   description = "Every DNS record to create."
   value = concat(
-    [for h in [var.app_domain, var.api_domain, var.site_domain, "*.${var.site_domain}"] : { name = h, type = "A", data = google_compute_global_address.lb.address }],
-    [for h in [var.app_domain, var.api_domain, var.site_domain, "*.${var.site_domain}"] : { name = h, type = "AAAA", data = google_compute_global_address.lb_v6.address }],
+    [for h in local.lb_hosts : { name = h, type = "A", data = google_compute_global_address.lb.address }],
+    [for h in local.lb_hosts : { name = h, type = "AAAA", data = google_compute_global_address.lb_v6.address }],
     [for d in google_certificate_manager_dns_authorization.domains : { name = d.dns_resource_record[0].name, type = d.dns_resource_record[0].type, data = d.dns_resource_record[0].data }],
   )
 }
@@ -24,6 +29,11 @@ output "registry" {
 
 output "dashboard_bucket" {
   value = google_storage_bucket.dashboard.name
+}
+
+output "website_bucket" {
+  description = "Makana's public website (apps/website) is copied here; see The public website in infra/README.md."
+  value       = google_storage_bucket.website.name
 }
 
 output "dashboard_build_env" {

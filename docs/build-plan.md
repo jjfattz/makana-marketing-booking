@@ -17,15 +17,16 @@ real data. Where a mockup feature isn't real yet, the product says so ("planned"
 | `services/api` | The dashboard API, guest booking on websites (`routes/book.ts`, and the `<makana-*>` components in `src/embed/v1.js`), guest payment and booking pages (`/pay/*`, `/b/*`), scheduled jobs (`jobs.ts`), webhooks (`webhooks.ts`) | Cloud Run behind API Gateway |
 | `services/edge` | Serves published customer sites by host name from Cloud Storage | Cloud Run behind the load balancer and Cloud CDN |
 | `apps/dashboard` | The admin dashboard (React + Vite), built to static files for a bucket | Cloud Storage behind the load balancer |
+| `apps/website` | Makana's public website at makanamarketing.com (#31): plain HTML and `site.css`, no build step | Cloud Storage behind the load balancer |
 | `infra/` | Terraform, the service Dockerfile and the deploy guide for Google Cloud | |
-| `scripts/` | `dev.ts` (everything locally on one port, plus the job runner), `seed.ts` (sample business), `make-staff.ts`, `compare/` (mockup screenshots), `make-logo-assets.py` (cuts the logo files from the designer's PNG) | your machine |
+| `scripts/` | `dev.ts` (everything locally on one port, plus the job runner), `seed.ts` (sample business), `make-staff.ts`, `website.ts` (`npm run website`, previews `apps/website` on :8790; its test is `scripts/test/website.test.ts`), `compare/` (mockup screenshots), `make-logo-assets.py` (cuts the logo files from the designer's PNG) | your machine |
 
 TypeScript throughout. Services run their `.ts` files directly on Node 24 (type stripping, so only erasable syntax;
 relative imports end in `.ts`). Locally everything runs in one process with an in-memory database saved to `.data/`.
 
 ## Status (2026-12-11)
 
-Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (121 tests).
+Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`. `npm run check` passes (130 tests).
 
 | Area | State |
 |---|---|
@@ -51,7 +52,8 @@ Nothing is deployed. Everything runs locally with `npm run seed && npm run dev`.
 | Taxes | Rates can apply to all tours or only chosen tours (those tours use their own rate instead); mixed orders tax each line at its own rate |
 | Onboarding | Request access form (linked from the sign-in page), review and approval in Makana HQ, welcome checklist |
 | Makana HQ | **Every HQ page is built: Platform overview, Access requests, Accounts, Domains & services, Support, Plans & fees and Audit log** (`apps/dashboard/src/pages/Hq.tsx`). Requests: Open / Approved / All, the request drawer (checks, plan, free address, internal note), Ask for info, Decline, and Approve, which shows what each provisioning step actually did. Accounts (#10): the mockup's columns (account with owner · since, type, plan, Stripe, status, sites, bookings 30 d), search by business, owner or domain, status and plan filters, and the account drawer (KPIs, owner, Stripe with what it still needs, the owner's last sign-in, subscription) with Open in support mode (logged), Send Stripe onboarding link, Resend owner sign-in invite, Change plan (plan, when, coupon, audit note) and Suspend / Reactivate. Status words come from `accountStats` in `routes/hq.ts`: Active, Onboarding, Attention (Stripe restricted), Suspended. Planned and labelled so: texting the Stripe link, a message to the owner and a second admin's approval when suspending. Platform overview (#11, `HqOverview`, `GET /hq/overview`): headline and KPIs (gross bookings and platform fees for 30 days with the change from the 30 days before, MRR with paying and trial counts, live websites with those made in 30 days, certificate problems), gross bookings by week, the 90-day onboarding funnel (requests, then the accounts made in those 90 days) with its biggest drop and domains waiting on DNS over 3 days, services, needs attention (failing plan payments, trials ended without a card, Stripe restricted, domain and certificate problems, waiting requests, high and urgent tickets), accounts by plan and account types. Platform fees are labelled Estimate: each account's plan percentage of its bookings, with cash sales and refunded fees not taken off. The real fee of each card charge is on `order.charges[].fee`, but the seed's orders have no charges, so switching needs seeded charges too. Domains & services (#12, `HqInfra`, `/hq/infra`): the custom domains table (every business's own domains, not free addresses, with certificate status in the mockup's words: Active, Waiting on DNS, Provisioning, Failed: <Google's reason>, Problem: <reason> for a live domain whose records broke; expiry; Retry, which re-checks now and replaces a failed certificate), the Services table (api, auth and edge on Cloud Run with p95 latency, 5xx share and instances over the last hour from Cloud Monitoring; then Firestore, SendGrid, Twilio, Stripe and Certificate Manager, which are only checked for being set up and say Configured or Not set up), and "How requests flow", rewritten to Makana's real architecture. Locally the Cloud Run numbers are sample numbers labelled Sample (on the overview's Services card too). The Status page button is labelled Planned (#38). Never run against real Cloud Monitoring yet. Support (#13, `HqSupport`, `/hq/support`): the tickets table (ticket with number and account, priority, status, assignee, age), the ticket drawer (assignee and status change at once, the conversation with internal notes, Reply, which emails the ticket's address and moves it to Waiting on customer, or adds an internal note when it starts with /note, and Open account in support mode), New ticket (`?new=1`, from the New menu and command palette; account, subject, priority, assignee, details, email the owner a copy), `?open=S-…` from the overview's attention items, the Active support sessions card (real sessions, refreshed every minute; the seed's one, Alana in Kona Reef Co., shows for 30 minutes after `npm run seed`, then ends as idle like any other) and the callout. Planned and labelled so: answers by email coming back into the ticket, and read-only support mode (#40; the card says Admin access and the callout says what's true). Plans & fees (#14, `HqPlans`, `/hq/plans`): the plans table (monthly, platform fee, websites, seats, accounts, MRR; ∞ for 1000 or more), a row opens the plan dialog (`?plan=<id>`, `?plan=new` for New plan: name, monthly price, fee, websites, team seats, Includes), Fee rules toggles that save at once, and Trials and coupons (the 30-day trial, active coupons with how many accounts have each, New coupon and Remove). Plan saves and fee-rule changes go in HQ's audit log with what changed. Planned and labelled so: the annual discount and "Visible on the pricing page" (there's no public pricing page). Audit log (#15, `HqAudit`, `/hq/audit`): When / Who / Action for the newest 500 entries, search (person, action or account, on the server) and Export, a CSV of everything the search finds (`GET /hq/audit?q=…&format=csv`). Every staff action writes an entry (see "HQ's audit log" below), and certificate events are written as `System`. Planned and labelled so: the nightly export to BigQuery (#45) |
-| Deployment | `infra/` validated, never applied. Includes the Cloud Scheduler job and gateway routes for `/pay/*` and `/b/*` |
+| Public website, makanamarketing.com (`apps/website`) | Built (#31), not deployed. Home page (what Makana does, how to join, Request access and Sign in to `app.makanamarketing.com`), `/help` (help center: getting started, tours, bookings, payments, websites, domains, embeds, team and roles, plan, API), `/support` (Help & support in the dashboard, or `hello@makanamarketing.com`; theme support; guests go to the tour company), `/docs/themes/harbor` (every theme setting and section with its settings, and a developer reference), `/privacy`, `/terms`, `404.html`, `robots.txt`, `sitemap.xml`. No cookies or analytics. Served from a bucket behind the same load balancer (`infra/terraform/lb.tf`); `www.` 301s to the bare domain, `/request-access`, `/sign-in` and `/login` 301 to the dashboard. `scripts/test/website.test.ts` checks every page, every link, every makanamarketing.com link in the product and that the Harbor docs list every setting. The privacy policy and terms are drafts waiting on a lawyer and on the owner's legal details (see "The public website" below). SendGrid, Namecheap DNS, Stripe and Firebase setup are written up in `infra/README.md` for the owner to do (#66) |
+| Deployment | `infra/` validated, never applied (the website's Terraform from #31 wasn't run through `terraform validate`: Terraform isn't installed where it was written). Includes the Cloud Scheduler job and gateway routes for `/pay/*` and `/b/*` |
 
 ## What's left, in order
 
@@ -78,9 +80,12 @@ editor (checked earlier).
 7. ~~Makana plan billing~~ Done (#9): Stripe Billing for subscriptions, Stripe Connect for the booking fee (the
    owner's decision, 2026-12-11). Before launch: set up Billing in Stripe as in "Stripe" in `infra/README.md` and
    run a subscription through a test clock. HQ's Accounts drawer changes plans and coupons (#10); the overview shows MRR and trials (#11); Plans & fees edits plans, fee rules and coupons (#14).
-8. **Set up makanamarketing.com**: SendGrid sending domain (sign-in codes need it), DNS at Namecheap with the first
-   deploy, Stripe settings, and the public website the dashboard and themes already link to (`/help`, `/support`,
-   `/docs/themes/harbor`). #31
+8. ~~Set up makanamarketing.com: the public website~~ Done (#31): `apps/website`, its bucket and load balancer routes,
+   and step-by-step owner instructions in `infra/README.md`. **Still for the owner before launch**: SendGrid domain
+   authentication, DMARC and the `hello@` forward ("Email: makanamarketing.com in SendGrid"; sign-in codes need it),
+   the DNS records at Namecheap with the first deploy ("DNS at Namecheap"), Stripe branding and public details, the
+   Firebase authorized-domain check, copying the site to the bucket ("The public website"), and a lawyer's review of
+   `/privacy` and `/terms` with the legal entity, governing law and retention periods filled in. Checklist: #66.
 
 ### Makana HQ (staff)
 9. ~~Accounts page~~ Done (#10): the mockup's columns, filters and drawer with its actions.
@@ -120,18 +125,21 @@ editor (checked earlier).
     apart needs call tracking, which isn't planned yet (no issue).
 
 ### Later
-20. Public status page at status.makanamarketing.com, which HQ's Domains & services button will open. #38
-21. Nightly export of the audit logs to BigQuery, a retention period, and the staff member's user id on each HQ
+20. Website forms (Harbor's Inquiry form and Newsletter signup) are only saved (`accounts/{a}/submissions`): nothing
+    emails inquiries to the section's "Send inquiries to" address, signups don't reach Customers, and no dashboard page
+    lists them. The Harbor docs say so. #65
+21. Public status page at status.makanamarketing.com, which HQ's Domains & services button will open. #38
+22. Nightly export of the audit logs to BigQuery, a retention period, and the staff member's user id on each HQ
     entry. The page labels the export Planned. #45
-22. Read-only support mode: staff in a business's account can only look until they give a reason, and each change
+23. Read-only support mode: staff in a business's account can only look until they give a reason, and each change
     goes in the business's audit log with it. Today support mode has Admin access. #40
-23. Logo source files: the logo files are cut from a 1536×1024 PNG on white. A vector (SVG) or a large transparent
+24. Logo source files: the logo files are cut from a 1536×1024 PNG on white. A vector (SVG) or a large transparent
     PNG from the designer, plus a square crown-only version, would give sharper small sizes; re-run
     `scripts/make-logo-assets.py` (or swap the files) when they arrive. No issue yet.
-24. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
+25. **Planned features shown as planned in the UI** (search the dashboard for "planned"): Slack delivery, sending email
     from the business's own domain, Stripe Tax, custom roles, profile photos, the network directory, extra tour
     policies, annual plan billing and a public pricing page (HQ's plan dialog), and AI (rewrite, suggestions, assistant). Supplier and reseller-request alerts arrive with the network.
-25. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
+26. **Docs and deploy**: every pull request updates this file and any other doc it touches (see "Keeping the docs
     current" below). After opening a pull request, wait for the merge and pull it into local `main` (see "After you
     open a pull request" in `AGENTS.md`); deploying and anything else risky is done by the user from detailed steps.
 
@@ -589,4 +597,38 @@ the screenshots. Needs Google Chrome (set
     address to the new one and repoints menu links (`movePrefix`); the two prefixes must differ and the new one can't
     already hold one of the site's own pages. `keepOldAddress` also drops a redirect away from the new address, so
     changing a prefix or slug back and forth never leaves a page unreachable.
+- **The public website** (#31; `apps/website`, `scripts/website.ts`, `scripts/test/website.test.ts`, the `website`
+  bucket in `infra/terraform/main.tf` and its routes in `lb.tf`).
+  - **Static files on a bucket, not a site built on Makana.** The issue left this open. A bucket behind the same load
+    balancer is the dashboard's pattern, costs nothing extra, needs no Makana account or theme, and keeps Makana's front
+    door up even if site hosting breaks. Moving it onto Makana later is possible; nothing links to the bucket itself.
+  - **No build step.** Each page is a whole HTML file with the same header and footer copied in; `site.css` is shared.
+    Links between pages are root-relative (`/help`), so they work from the 404 page at any path. Links to the dashboard
+    are absolute (`https://app.makanamarketing.com/` and `/request-access`), so the local preview opens the real
+    address. A new page needs its folder with an `index.html`, a line in `sitemap.xml`, and the header and footer.
+  - **Clean addresses.** The product links to `/help`, `/support` and `/docs/themes/harbor` without a trailing slash.
+    A Cloud Storage website bucket redirects `/help` to `/help/` when only `help/index.html` exists, so the deploy also
+    uploads each page as an object without `/index.html` (`help`), with `Content-Type: text/html` ("The public website"
+    in `infra/README.md`). This hasn't been tried on a real bucket yet; it's on the first-deploy checklist.
+  - **Redirects** are in the URL map, not the files: `www.` → bare domain (same path), `/request-access` → the dashboard's
+    form (same path; the mockup's HQ "Share request form" used this address), `/sign-in` and `/login` → the dashboard.
+    `WEBSITE_REDIRECTS` in `scripts/website.ts` must list the same paths; the test compares them with `lb.tf`.
+  - **The tests keep it honest.** Every page has one title, description, canonical URL and h1; every link resolves;
+    every `https://makanamarketing.com/...` link anywhere in `apps/dashboard/src`, `packages` and `services` has a page
+    (so a new link in the product fails the check until the page exists); and the Harbor docs mention every theme
+    setting (`<strong>Label</strong>`) and every section with each of its own settings in its table row (labels with a
+    bracketed note are matched without it; Colour scheme, Space above / below and Show on are covered once). Changing a
+    Harbor section's settings means updating `apps/website/docs/themes/harbor/index.html`.
+  - **Wording follows the product.** The help center and docs use the dashboard's real labels (tour editor tabs,
+    Settings sections, Domains & SSL, Customize, Download .zip) and claim only what's built. Where something isn't, it
+    says planned: inquiry emails and newsletter signups (#65). If a label changes in the dashboard, change it here too.
+  - **Privacy and terms are drafts.** Written from the code (what's stored, IPs on forms and the audit log, cookie-free
+    visit counting, Google Cloud, Stripe, SendGrid and Twilio, data in the US, closing an account by request), with
+    Stripe's Connected Account Agreement paragraph. They don't name the legal entity, governing law or retention
+    periods, which only the owner can decide; a lawyer should review them before launch. Update them when the product
+    starts collecting something new.
+  - **Brand files** are copies of `apps/dashboard/public/brand/` (mark, white wordmark, reversed lockup) and the
+    favicons; re-copy them when `scripts/make-logo-assets.py` is re-run. Colours come from the logo (navy `#13283f`,
+    gold `#c9a24a`, teal `#1f8a8a`); fonts are the dashboard's (Inter, Schibsted Grotesk, from Google Fonts, which the
+    privacy policy mentions).
 - **Text-message usage** is counted per month (`accounts/{a}/usage/{YYYY-MM}`) whenever any text is sent.

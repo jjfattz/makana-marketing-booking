@@ -1,4 +1,7 @@
 # One global HTTPS load balancer, on one IPv4 and one IPv6 address:
+#   <main_domain>                -> website bucket (Cloud CDN): Makana's public website, apps/website (#31).
+#                                   /request-access goes to the dashboard's form; /sign-in and /login to the dashboard.
+#   www.<main_domain>            -> 301 to https://<main_domain>, same path
 #   app.<domain>                 -> dashboard bucket (Cloud CDN)
 #   api.<domain>                 -> API Gateway -> api and auth on Cloud Run
 #   <site_domain>, www.<site_domain> -> 301 to https://<main_domain> (no business owns the bare domain)
@@ -75,10 +78,25 @@ resource "google_compute_backend_bucket" "dashboard" {
   enable_cdn  = true
 }
 
+# Makana's public website (apps/website), plain static files.
+resource "google_compute_backend_bucket" "website" {
+  name        = "makana-website"
+  bucket_name = google_storage_bucket.website.name
+  enable_cdn  = true
+}
+
 resource "google_compute_url_map" "main" {
   name            = "makana"
   default_service = google_compute_backend_service.edge.id
 
+  host_rule {
+    hosts        = [var.main_domain]
+    path_matcher = "website"
+  }
+  host_rule {
+    hosts        = ["www.${var.main_domain}"]
+    path_matcher = "www-website"
+  }
   host_rule {
     hosts        = [var.app_domain]
     path_matcher = "dashboard"
@@ -90,6 +108,39 @@ resource "google_compute_url_map" "main" {
   host_rule {
     hosts        = [var.site_domain, "www.${var.site_domain}"]
     path_matcher = "makana-website"
+  }
+  # Keep these paths in step with WEBSITE_REDIRECTS in scripts/website.ts (the local preview); a test compares them.
+  path_matcher {
+    name            = "website"
+    default_service = google_compute_backend_bucket.website.id
+    path_rule {
+      paths = ["/request-access"]
+      url_redirect {
+        host_redirect          = var.app_domain
+        https_redirect         = true
+        strip_query            = false
+        redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+      }
+    }
+    path_rule {
+      paths = ["/sign-in", "/login"]
+      url_redirect {
+        host_redirect          = var.app_domain
+        path_redirect          = "/"
+        https_redirect         = true
+        strip_query            = true
+        redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+      }
+    }
+  }
+  path_matcher {
+    name = "www-website"
+    default_url_redirect {
+      host_redirect          = var.main_domain
+      https_redirect         = true
+      strip_query            = false
+      redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    }
   }
   path_matcher {
     name            = "dashboard"
@@ -114,7 +165,7 @@ resource "google_compute_url_map" "main" {
 # ---------- certificates (Certificate Manager, DNS authorization so the wildcard works) ----------
 
 resource "google_certificate_manager_dns_authorization" "domains" {
-  for_each   = toset([var.app_domain, var.api_domain, var.site_domain])
+  for_each   = toset([var.main_domain, "www.${var.main_domain}", var.app_domain, var.api_domain, var.site_domain])
   name       = "makana-${replace(each.value, ".", "-")}"
   domain     = each.value
   depends_on = [google_project_service.apis]
@@ -123,7 +174,7 @@ resource "google_certificate_manager_dns_authorization" "domains" {
 resource "google_certificate_manager_certificate" "main" {
   name = "makana"
   managed {
-    domains            = [var.app_domain, var.api_domain, var.site_domain, "*.${var.site_domain}"]
+    domains            = [var.main_domain, "www.${var.main_domain}", var.app_domain, var.api_domain, var.site_domain, "*.${var.site_domain}"]
     dns_authorizations = [for d in google_certificate_manager_dns_authorization.domains : d.id]
   }
 }
@@ -161,12 +212,25 @@ resource "google_compute_url_map" "http_redirect" {
   default_service = google_compute_backend_service.edge.id
 
   host_rule {
-    hosts        = [var.app_domain, var.api_domain]
+    hosts        = [var.main_domain, var.app_domain, var.api_domain]
     path_matcher = "to-https"
+  }
+  host_rule {
+    hosts        = ["www.${var.main_domain}"]
+    path_matcher = "www-website"
   }
   host_rule {
     hosts        = [var.site_domain, "www.${var.site_domain}"]
     path_matcher = "makana-website"
+  }
+  path_matcher {
+    name = "www-website"
+    default_url_redirect {
+      host_redirect          = var.main_domain
+      https_redirect         = true
+      strip_query            = false
+      redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    }
   }
   path_matcher {
     name = "to-https"
