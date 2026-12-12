@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor theme docs · Makana</title>
+<meta name="description" content="Harbor, Makana's default website theme: theme settings, every section and what it offers, and a reference for theme developers.">
+<link rel="canonical" href="https://makanamarketing.com/docs/themes/harbor">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Schibsted+Grotesk:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Makana home"><img class="mark" src="/brand/makana-mark.png" alt="" width="40" height="40"><img class="word" src="/brand/makana-wordmark-white.png" alt="Makana" width="150" height="28"></a>
+    <nav aria-label="Main">
+      <a href="/help">Help center</a>
+      <a href="/docs/themes/harbor" aria-current="page">Theme docs</a>
+      <a href="/support">Support</a>
+      <a href="https://app.makanamarketing.com/">Sign in</a>
+      <a class="btn gold sm" href="https://app.makanamarketing.com/request-access">Request access</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="page-head">
+    <div class="wrap narrow">
+      <h1>Harbor theme</h1>
+      <p>Harbor is the theme every new Makana website starts with: clean, photo-led, and built around booking. This page covers its settings, each section, and how it's put together for developers.</p>
+    </div>
+  </div>
+
+  <div class="doc">
+    <div class="wrap narrow">
+      <nav class="toc" aria-label="On this page">
+        <h2>On this page</h2>
+        <ul>
+          <li><a href="#editing">Where to change things</a></li>
+          <li><a href="#settings">Theme settings</a></li>
+          <li><a href="#sections">Sections</a></li>
+          <li><a href="#common">Settings most sections have</a></li>
+          <li><a href="#developers">For developers</a></li>
+          <li><a href="#help">Getting help</a></li>
+        </ul>
+      </nav>
+
+      <h2 id="editing">Where to change things</h2>
+      <p>Open your website from <strong>Websites</strong>, go to its <strong>Design</strong> tab and choose <strong>Customize</strong> to open the visual editor. Click a section on the page, or in the list on the left, to change its settings on the right. With nothing selected, the right panel holds the page's own settings (title, address, search description). <strong>Theme settings</strong> holds the colours, fonts and logo used across the whole site. Edits save by themselves and go live when you publish.</p>
+
+      <h2 id="settings">Theme settings</h2>
+      <h3>Colours</h3>
+      <p><strong>Colour schemes</strong>: Harbor comes with five: Light, Sand, Brand, Accent and Dark. Each sets a background, text, button, button text and link colour. Every section picks one of these schemes, so changing a scheme recolours every section that uses it.</p>
+      <h3>Typography</h3>
+      <ul>
+        <li><strong>Headings</strong>: the heading font (Schibsted Grotesk to start with).</li>
+        <li><strong>Body text</strong>: the font for everything else (Inter to start with).</li>
+        <li><strong>Heading size</strong>: scales every heading from 80% to 130%.</li>
+      </ul>
+      <h3>Layout</h3>
+      <ul>
+        <li><strong>Page width</strong>: Narrow (1000px), Normal (1200px), Wide (1400px) or Full width.</li>
+        <li><strong>Space between sections</strong>: 50% to 150% of the normal spacing.</li>
+        <li><strong>Corner roundness</strong>: 0 to 24px, for buttons, cards and photos.</li>
+      </ul>
+      <h3>Buttons</h3>
+      <ul>
+        <li><strong>Style</strong>: Filled or Outline.</li>
+        <li><strong>Letters</strong>: Normal or Uppercase.</li>
+      </ul>
+      <h3>Logo and favicon</h3>
+      <ul>
+        <li><strong>Logo</strong>: SVG, PNG or WebP, shown in the header and footer.</li>
+        <li><strong>Logo width</strong>: 60 to 260px.</li>
+        <li><strong>Name shown when there's no logo</strong>: leave it empty to use your business name.</li>
+        <li><strong>Favicon</strong>: the small icon in the browser tab; a square 512 × 512 PNG works best.</li>
+      </ul>
+      <h3>Social media</h3>
+      <p>Links to your <strong>Instagram</strong>, <strong>Facebook</strong>, <strong>Tripadvisor</strong> and <strong>YouTube</strong> pages. The footer shows icons for the ones you fill in.</p>
+
+      <h2 id="sections">Sections</h2>
+      <p>A page is a stack of sections. Add one with <strong>Add section</strong> in the editor, drag to reorder, and hide one without deleting it. Some sections only make sense on one kind of page and are offered only there.</p>
+
+      <h3>Header and footer</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Section</th><th>What it does</th><th>Settings</th></tr></thead>
+        <tbody>
+          <tr><td>Announcement bar</td><td>A thin strip above the header for news or an offer.</td><td>Text, Link</td></tr>
+          <tr><td>Header</td><td>Your logo, main menu and a booking button.</td><td>Logo position, Menu, Button label, Button link, Stay at the top when scrolling</td></tr>
+          <tr><td>Footer</td><td>About text, a menu, newsletter signup and social links.</td><td>About text, Menu, Show newsletter signup, Show social links, Show “Booking by Makana”</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>For any page</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Section</th><th>What it does</th><th>Settings</th></tr></thead>
+        <tbody>
+          <tr><td>Hero banner</td><td>A large photo with a heading, text and buttons (add up to a few Button blocks).</td><td>Heading, Text, Image, Placeholder art, Height, Text position, Darken the photo</td></tr>
+          <tr><td>Trust bar</td><td>A row of short reassurances, such as "Free cancellation" or "Small groups". Each is an Item block.</td><td>Items</td></tr>
+          <tr><td>Featured tours</td><td>Tour cards, hand-picked or from a category, with prices and a link.</td><td>Heading, Hand-picked tours, Tours from category, Number of tours, Columns on desktop, Show prices, Link label, Link</td></tr>
+          <tr><td>Category tiles</td><td>Tiles linking to your categories.</td><td>Heading, Categories, Number of categories, Columns on desktop, Tile style</td></tr>
+          <tr><td>Image with text</td><td>A photo beside a heading, text and a button.</td><td>Small heading, Heading, Text, Button label, Button link, Image, Placeholder art, Image side</td></tr>
+          <tr><td>Rich text</td><td>A heading, formatted text and a button.</td><td>Small heading, Heading, Text, Alignment, Button label, Button link</td></tr>
+          <tr><td>Reviews</td><td>Guest reviews, each a Review block, with a summary line.</td><td>Heading, Summary line</td></tr>
+          <tr><td>Photo gallery</td><td>A grid or strip of photos, chosen as Photo blocks or taken from a tour or category.</td><td>Heading, Photos from, Style, Columns</td></tr>
+          <tr><td>FAQ</td><td>Questions and answers that open one at a time, written as Question blocks or taken from a tour.</td><td>Heading, Questions from, Open the first question</td></tr>
+          <tr><td>Inquiry form</td><td>A contact form for private charters and groups. Makana saves each inquiry; emailing it to the address in Send inquiries to, and listing inquiries in the dashboard, are planned.</td><td>Heading, Text, Button label, Send inquiries to, Ask for a date, Ask for group size</td></tr>
+          <tr><td>Newsletter signup</td><td>An email signup. Makana saves each signup; adding signups to your customer list is planned.</td><td>Heading, Text, Button label, Add signups to list</td></tr>
+          <tr><td>Related tours</td><td>Other tours guests may like.</td><td>Heading, Number of tours, Columns on desktop</td></tr>
+          <tr><td>Custom Liquid</td><td>Your own HTML or Liquid, for anything the other sections don't cover.</td><td>Liquid or HTML</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>Tour pages</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Section</th><th>What it does</th><th>Settings</th></tr></thead>
+        <tbody>
+          <tr><td>Tour header</td><td>The tour's name, subtitle, photos, rating, duration and location.</td><td>Heading, Subtitle, Photos, Show rating, duration and location</td></tr>
+          <tr><td>Tour details and booking</td><td>The description and highlights beside the live booking calendar.</td><td>Description heading, Button label, Show prices on dates, Show seats left, Keep the calendar in view when scrolling, Layout, Show highlights</td></tr>
+          <tr><td>Know before you book</td><td>The tour's "Know before you book" notes, from its Content tab.</td><td>Heading, Layout</td></tr>
+          <tr><td>Meeting point</td><td>Where to meet, with the tour's meeting notes.</td><td>Heading, Show meeting notes</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>Category, all-tours and cart pages</h3>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Section</th><th>What it does</th><th>Settings</th></tr></thead>
+        <tbody>
+          <tr><td>Category</td><td>A category's tours, with its description, image and gallery.</td><td>Heading, Show description, Show the category image, Show the category's gallery, Columns on desktop</td></tr>
+          <tr><td>All tours</td><td>Every tour on the site, with category filters.</td><td>Heading, Text, Show category filters, Columns on desktop</td></tr>
+          <tr><td>Cart</td><td>The guest's cart before checkout.</td><td>Heading, Suggest add-ons, Let guests leave a note</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2 id="common">Settings most sections have</h2>
+      <ul>
+        <li><strong>Colour scheme</strong>: which of the theme's colour schemes the section uses.</li>
+        <li><strong>Space above</strong> and <strong>Space below</strong>: padding in pixels.</li>
+        <li><strong>Show on</strong>: All devices, Desktop only or Phones only (the header, footer and announcement bar always show).</li>
+      </ul>
+      <p>The Hero banner has no colour scheme or spacing settings: its text sits over the photo.</p>
+
+      <h2 id="developers">For developers</h2>
+      <p>Harbor is written in Liquid and laid out like a Shopify theme, so if you know Shopify themes you know most of this already. Download it from the website's <strong>Design</strong> tab (<strong>Download .zip</strong>), change it locally, and upload it there as a new theme (<strong>Upload .zip</strong>), or edit files in the dashboard's code editor.</p>
+      <h3>Files</h3>
+      <pre><code>layout/theme.liquid         the page shell
+templates/*.json            index, page, tour, tours, category, cart, 404
+sections/*.liquid           one file per section, each with a {% schema %}
+sections/*-group.json       the header and footer groups
+snippets/*.liquid           shared pieces ({% render 'tour-card' %})
+assets/                     theme.css, theme.js, custom.css
+config/settings_schema.json the theme settings above
+config/settings_data.json   saved values
+locales/en.default.json     wording, used with the t filter</code></pre>
+      <p>Templates use Shopify's JSON format: <code>sections</code>, <code>order</code>, <code>blocks</code>, <code>block_order</code> and <code>disabled</code>.</p>
+      <h3>Objects</h3>
+      <ul>
+        <li><code>site</code> (also <code>shop</code>): <code>name</code>, <code>url</code>, <code>domain</code>, <code>locale</code>, <code>currency</code>, <code>email</code>, <code>phone</code>.</li>
+        <li><code>tours</code> and <code>categories</code>: every published tour and category, also by handle (<code>tours['sunset-sail']</code>). Categories come in the order set on the Categories page.</li>
+        <li><code>tour</code> on tour pages: <code>name</code>, <code>subtitle</code>, <code>description</code>, <code>highlights</code>, <code>know_before</code>, <code>faq</code>, <code>duration</code>, <code>price_from</code> (cents) and <code>price_label</code>, <code>times_label</code>, <code>images</code>, <code>featured_image</code>, <code>location</code>, <code>categories</code>, <code>rating</code>, <code>url</code>.</li>
+        <li><code>category</code> on category pages, <code>page</code> on pages, and <code>pages</code> by handle.</li>
+        <li><code>menus</code> (also <code>linklists</code>), <code>settings</code>, <code>routes</code>, <code>request.path</code>, <code>request.design_mode</code> (true in the editor), <code>page_title</code>, <code>page_description</code>, <code>canonical_url</code>.</li>
+      </ul>
+      <h3>Filters</h3>
+      <p>The usual Liquid filters, plus <code>money</code>, <code>money_with_currency</code>, <code>asset_url</code>, <code>image_url</code>, <code>image_tag</code>, <code>stylesheet_tag</code>, <code>script_tag</code>, <code>placeholder_svg_tag</code>, <code>time12</code>, <code>duration</code>, <code>handleize</code>, <code>link_to</code>, <code>font_family</code>, <code>font_url</code>, <code>t</code> and <code>sanitize</code>.</p>
+      <h3>Booking components</h3>
+      <p>Makana adds its booking script to every page it hosts, so a theme only has to place the components. They draw themselves in their own shadow DOM and pick up the page's <code>--button</code>, <code>--text</code>, <code>--line</code> and <code>--radius</code> CSS variables.</p>
+      <pre><code>&lt;makana-calendar tour="{{ tour.id }}"&gt;&lt;/makana-calendar&gt;
+&lt;makana-book tour="{{ tour.handle }}"&gt;Book now&lt;/makana-book&gt;</code></pre>
+      <h3>Rules your theme runs under</h3>
+      <ul>
+        <li>Theme check runs on every upload, every code save and before every publish. Errors block publishing; warnings don't.</li>
+        <li>Templates have limits on render time, file size and memory, and can only read the data they're given.</li>
+        <li>Theme .zip files can be up to 30 MB and single files up to 4 MB.</li>
+        <li>Your edits are kept per file on top of the original theme, so the editor can show which files you've customised.</li>
+      </ul>
+
+      <h2 id="help">Getting help</h2>
+      <p>Something not working as described? See <a href="/support#themes">theme support</a>.</p>
+    </div>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div>© 2026 Makana · <a href="mailto:hello@makanamarketing.com">hello@makanamarketing.com</a></div>
+    <ul>
+      <li><a href="/help">Help center</a></li>
+      <li><a href="/support">Support</a></li>
+      <li><a href="/docs/themes/harbor">Theme docs</a></li>
+      <li><a href="/privacy">Privacy</a></li>
+      <li><a href="/terms">Terms</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

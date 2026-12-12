@@ -23,6 +23,9 @@ npm run dev       # API, sign-in and customer sites on :8787, the dashboard on :
 - Emails and texts are printed in the `npm run dev` output instead of being sent. The scheduled jobs (reminders,
   expired payment links, daily summaries, webhook retries) run every minute; `npm run dev -- --no-jobs` turns them off.
 
+Makana's own public website (`makanamarketing.com`: home, help center, support, Harbor theme docs, privacy and
+terms) is static files in `apps/website`. `npm run website` previews it at http://localhost:8790.
+
 Custom domains are simulated locally: after connecting one in Websites → Domains & SSL, `curl -X POST
 localhost:8787/dev/dns -d '{"host":"<the domain>"}'` adds the records it asks for, and the certificate is issued a
 minute later.
@@ -47,6 +50,7 @@ npm run build     # the dashboard's static build, in apps/dashboard/dist
 
 | Folder | |
 |---|---|
+| `apps/website` | Makana's public website at makanamarketing.com: plain HTML and one stylesheet, no build step (`npm run website` to preview) |
 | `apps/dashboard` | The admin dashboard: overview, point of sale, orders, bookings, customers, tours, categories, partners, websites and the theme editors, promotions, reports, notifications, settings, Makana HQ |
 | `services/api` | Dashboard API, guest payment and booking pages, scheduled jobs, webhooks, theme storage and editor endpoints, publishing, preview links, site forms |
 | `services/auth` | Emailed sign-in codes |
@@ -56,5 +60,5 @@ npm run build     # the dashboard's static build, in apps/dashboard/dist
 | `packages/themes` | The Liquid theme engine, theme check, publishing, and the Harbor theme |
 | `infra` | Google Cloud deployment (Terraform, Dockerfile). Not applied yet: see `infra/README.md` |
 | `docs` | `build-plan.md` (status, what's left, conventions, decisions), `product-notes.md`. Agent rules are in `AGENTS.md` (loaded by `CLAUDE.md`) |
-| `scripts` | `dev.ts`, `seed.ts`, `make-staff.ts`, `compare/` (screenshots of dashboard pages next to the mockup), `make-logo-assets.py` (cuts the logo files out of `docs/brand/makana-logo-source.png`) |
+| `scripts` | `dev.ts`, `seed.ts`, `make-staff.ts`, `website.ts` (previews `apps/website`; its test is in `scripts/test/`), `compare/` (screenshots of dashboard pages next to the mockup), `make-logo-assets.py` (cuts the logo files out of `docs/brand/makana-logo-source.png`) |
 | `mockup` | The original clickable mockup (vanilla JS) |

@@ -7,6 +7,7 @@ start, but nothing here has been run against a Google Cloud project yet. Expect 
 
 ```
                            ┌───────── global HTTPS load balancer (one IP, Certificate Manager) ─────────┐
+makanamarketing.com ─────▶ │ website bucket    (Cloud CDN, apps/website; www. 301s to it)               │
 app.makanamarketing.com ─▶ │ dashboard bucket  (Cloud CDN, static React build)                          │
 api.makanamarketing.com ─▶ │ API Gateway ──▶ Cloud Run makana-api   (/v1/*, /preview/*, /pay/*, /b/*)   │
                            │             └─▶ Cloud Run makana-auth  (/v1/auth/*)                        │
@@ -19,7 +20,7 @@ Firestore (data) · content bucket (media, theme files) · Secret Manager · Art
 
 | Piece | File |
 |---|---|
-| APIs, Artifact Registry, Firestore, Firebase Auth, buckets, secrets, service accounts and their permissions | `terraform/main.tf` |
+| APIs, Artifact Registry, Firestore, Firebase Auth, buckets (content, sites, dashboard, website), secrets, service accounts and their permissions | `terraform/main.tf` |
 | The three Cloud Run services | `terraform/run.tf` |
 | API Gateway and its routes | `terraform/gateway.tf`, `terraform/openapi.yaml.tftpl` |
 | Load balancer, CDN, certificates, HTTP→HTTPS | `terraform/lb.tf` |
@@ -93,16 +94,91 @@ cd infra/terraform && terraform apply
 terraform output dns_records
 ```
 
-Add the records from `dns_records` at your DNS provider: A and AAAA records for the app, API and site domains
-(including `*.makana.marketing`) pointing at the load balancer, and the CNAMEs that let Certificate Manager issue the certificate.
-Certificates usually take 15–60 minutes after the records resolve.
+Add the records from `dns_records` at your DNS provider: A and AAAA records for `makanamarketing.com` and its `www`,
+the app, API and site domains (including `*.makana.marketing`) pointing at the load balancer, and the CNAMEs that let
+Certificate Manager issue the certificate. Both domains are at Namecheap: the exact steps are in "DNS at Namecheap"
+below. Certificates usually take 15–60 minutes after the records resolve.
+
+### Email: makanamarketing.com in SendGrid
+
+Sign-in codes, invitations and every notice are sent through SendGrid from `MAIL_FROM` (`hello@makanamarketing.com`,
+the Terraform `mail_from`). Do this **before the first deploy**: without it nobody can sign in. It only touches
+SendGrid and the DNS of `makanamarketing.com`, so it can be done while nothing else is deployed. (#31)
+
+1. **Authenticate the domain.** SendGrid → Settings → Sender Authentication → **Authenticate Your Domain**. DNS host:
+   Namecheap. Brand links with this domain: **Yes**. Domain: `makanamarketing.com`. Leave "Use automated security"
+   on. SendGrid then shows records to add, all CNAMEs: `em<number>.makanamarketing.com` (the return path, which carries
+   SPF), `s1._domainkey` and `s2._domainkey` (DKIM), and for link branding `url<number>` and `<number>`. Keep the page
+   open.
+2. **Add them at Namecheap.** Domain List → `makanamarketing.com` → Manage → **Advanced DNS** → Host Records → Add New
+   Record → CNAME Record, one per row. Namecheap's Host field takes the name *without* the domain: SendGrid's
+   `s1._domainkey.makanamarketing.com` is Host `s1._domainkey`. Paste the Value exactly; TTL Automatic.
+3. **DMARC.** Add a TXT Record, Host `_dmarc`, Value `v=DMARC1; p=none; rua=mailto:hello@makanamarketing.com; fo=1`.
+   `p=none` only reports. After 2–4 weeks of reports showing SendGrid passing, change it to `p=quarantine`.
+4. **Verify.** Back in SendGrid choose Verify. Namecheap usually publishes within 30 minutes; if it says a record is
+   missing, wait and try again, and check with `dig +short CNAME s1._domainkey.makanamarketing.com`.
+5. **A mailbox for replies.** Replies to codes and support emails go to `hello@makanamarketing.com`, so it must reach
+   someone. The free way: Namecheap → `makanamarketing.com` → Manage → **Advanced DNS** → Mail Settings → **Email
+   Forwarding**, then Domain → Redirect Email → add alias `hello` forwarding to your own inbox. That adds Namecheap's
+   MX records and an SPF TXT record for forwarding; neither conflicts with SendGrid, whose SPF is on the `em<number>`
+   name. (A paid mailbox such as Google Workspace works too; then use its MX and SPF records instead.)
+6. **Sender identity.** The authenticated domain lets SendGrid send from any `@makanamarketing.com` address; a Single
+   Sender verification isn't needed. If SendGrid still asks for one, verify `hello@makanamarketing.com` (the
+   forward from step 5 receives the email).
+7. **The API key** for the `sendgrid-api-key` secret: Settings → API Keys → Create → **Restricted Access** with only
+   Mail Send on. Settings → Tracking: turn **click tracking off**, so the links in booking emails aren't rewritten.
+8. **Test it** (expects `202`, and the email in your inbox):
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' https://api.sendgrid.com/v3/mail/send \
+     -H "Authorization: Bearer $SENDGRID_API_KEY" -H 'Content-Type: application/json' \
+     -d '{"personalizations":[{"to":[{"email":"YOUR-OWN-ADDRESS"}]}],"from":{"email":"hello@makanamarketing.com","name":"Makana"},"subject":"SendGrid test","content":[{"type":"text/plain","value":"It works."}]}'
+   ```
+
+   In Gmail, ⋮ → Show original should say SPF, DKIM and DMARC: PASS. Then reply to it and check the reply arrives.
+
+To undo, delete the records at Namecheap and the domain in SendGrid; nothing else depends on them yet.
+
+### DNS at Namecheap
+
+Run `terraform output dns_records` after the full `terraform apply`. Every record goes in Namecheap's Advanced DNS
+for its domain (Domain List → the domain → Manage → Advanced DNS → Host Records), with the domain left off the Host:
+
+| Record from `dns_records` | Domain at Namecheap | Host | Type |
+|---|---|---|---|
+| `makanamarketing.com` | makanamarketing.com | `@` | A and AAAA |
+| `www.makanamarketing.com` | makanamarketing.com | `www` | A and AAAA |
+| `app.makanamarketing.com` | makanamarketing.com | `app` | A and AAAA |
+| `api.makanamarketing.com` | makanamarketing.com | `api` | A and AAAA |
+| `makana.marketing` | makana.marketing | `@` | A and AAAA |
+| `*.makana.marketing` | makana.marketing | `*` | A and AAAA |
+| `_acme-challenge.<host>.` (Certificate Manager) | the host's domain | e.g. `_acme-challenge.app`, `_acme-challenge` for an apex | CNAME, value as given |
+
+- **First delete Namecheap's parking records**: a new domain comes with a `CNAME www → parkingpage.namecheap.com` and a
+  `URL Redirect Record` on `@`. They clash with the A records and must go. Don't delete the SendGrid, `_dmarc` or
+  email-forwarding records from the email steps above.
+- Each record's value is the load balancer's IPv4 (A) or IPv6 (AAAA) address from the output.
+- Check: `dig +short app.makanamarketing.com` returns the IPv4 address. The certificate turns ACTIVE in Certificate
+  Manager 15–60 minutes after all the CNAMEs resolve (`gcloud certificate-manager certificates describe makana`).
+- To undo, delete the records; the domains go back to resolving nowhere.
+
+### Firebase Auth
+
+Terraform adds `app.makanamarketing.com` to Firebase Auth's authorized domains (`google_identity_platform_config` in
+`terraform/main.tf`). After the apply, check it in the Firebase console → Authentication → Settings → Authorized
+domains. The website doesn't sign anyone in, so `makanamarketing.com` doesn't need to be there.
 
 ### Stripe
 
 Makana is a Stripe Connect platform: each business gets an Express connected account, and Makana sets the pricing
 for connected accounts (needed for separate charges and transfers). In the Stripe dashboard:
 
-1. Turn on Connect with Express accounts, and set the platform's branding, which Stripe shows during onboarding.
+1. Turn on Connect with Express accounts, and set the platform's branding (name Makana, the crown icon from
+   `apps/website/brand/makana-mark.png`, navy `#13283f`), which Stripe shows during onboarding. In the account's
+   business and public details, set the website to `https://makanamarketing.com`, the support email to
+   `hello@makanamarketing.com`, and the privacy policy and terms to `https://makanamarketing.com/privacy` and
+   `https://makanamarketing.com/terms`. The terms include the Stripe Connected Account Agreement wording Stripe asks
+   platforms for.
 2. Add two webhook endpoints, both at `https://api.makanamarketing.com/v1/stripe/webhook`:
    - **Your account**: `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, and for plan billing
      `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
@@ -137,6 +213,25 @@ gcloud storage rsync --recursive --delete-unmatched-destination-objects apps/das
 gcloud storage objects update $B/index.html --cache-control="no-cache"
 gcloud storage objects update "$B/assets/**" --cache-control="public, max-age=31536000, immutable"
 ```
+
+### The public website
+
+`makanamarketing.com` is plain static files in `apps/website` (no build step): the home page, `/help`, `/support`,
+`/docs/themes/harbor`, `/privacy`, `/terms` and `404.html`. They're served from the website bucket through the load
+balancer, like the dashboard. `www.makanamarketing.com` redirects to the bare domain, and `/request-access`,
+`/sign-in` and `/login` redirect to the dashboard (URL map in `terraform/lb.tf`). Preview locally with
+`npm run website`.
+
+```sh
+B=gs://$(cd infra/terraform && terraform output -raw website_bucket)
+gcloud storage rsync --recursive --delete-unmatched-destination-objects apps/website $B
+# Each page again without "/index.html", so /help is served as it is instead of redirecting to /help/.
+(cd apps/website && find . -mindepth 2 -name index.html | while read -r f; do p=${f#./}; \
+  gcloud storage cp "$f" "$B/${p%/index.html}" --content-type="text/html; charset=utf-8"; done)
+gcloud storage objects update "$B/**" --cache-control="public, max-age=300"
+```
+
+Pages are cached by the CDN for up to 5 minutes. Run the same commands after changing the site.
 
 ### The first person in
 
@@ -175,7 +270,7 @@ services as Unknown. Locally there's no Cloud Monitoring, so the page shows samp
 ## Later deploys
 
 Build and push images with a new tag, then `terraform apply -var image_tag=<tag>`. Rebuild and sync the dashboard the
-same way as above.
+same way as above, and copy the public website again if `apps/website` changed.
 
 ## Check on the first deploy
 
@@ -194,5 +289,10 @@ same way as above.
   certificate go from PROVISIONING to ACTIVE, and remove it again to see the cleanup finish.
 - **Service health from Cloud Monitoring.** `CloudMonitoring` has only run against a stand-in in the tests. Open HQ →
   Domains & services after the first deploy and compare the numbers with Cloud Run's Metrics tab for each service.
+- **The public website's addresses.** `curl -sI https://makanamarketing.com/help` should answer `200`, not a `301`
+  to `/help/` (that's what the extra copies in "The public website" are for); `curl -sI
+  https://www.makanamarketing.com/help` a `301` to `https://makanamarketing.com/help`; and `curl -sI
+  https://makanamarketing.com/request-access` a `301` to the dashboard's form. An unknown path should get the 404 page
+  with status `404`.
 - **Form rate limits are per instance.** The edge's host cache and the form limiter live in memory. That's fine at
   launch; they move to a shared store if instances multiply.

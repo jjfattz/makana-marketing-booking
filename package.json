@@ -13,7 +13,8 @@
   "scripts": {
     "dev": "node scripts/dev.ts",
     "seed": "node scripts/seed.ts",
-    "test": "node --test --test-reporter=spec \"packages/*/test/*.test.ts\" \"services/*/test/*.test.ts\"",
+    "test": "node --test --test-reporter=spec \"packages/*/test/*.test.ts\" \"services/*/test/*.test.ts\" \"scripts/test/*.test.ts\"",
+    "website": "node scripts/website.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/dashboard/tsconfig.json",
     "build": "npm run build -w @makana/dashboard",
     "check": "npm run typecheck && npm test"
