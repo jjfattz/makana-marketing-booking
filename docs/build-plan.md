@@ -138,8 +138,10 @@ what they cover. If nothing needs changing, the PR description says why. The ful
 `CLAUDE.md` loads; the pull request template repeats it.
 
 **After a pull request is open**, the session waits for the merge (a check every 30 seconds for 2 minutes, then it
-waits for the user to say "merged"), pulls `main` into the local checkout and runs the safe follow-up steps. Risky
-steps, such as deploying or resetting data, go to the user as detailed instructions. Details in `AGENTS.md`.
+waits for the user to say "merged"), pulls `main` into the local checkout and runs the safe follow-up steps. When the
+sample data changed, the session reseeds the `main` checkout itself (`npm run seed -- --reset`, stopping and restarting
+`npm run dev` around it) instead of only recommending it. Risky steps, such as deploying, go to the user as detailed
+instructions. Details in `AGENTS.md`.
 
 ## Comparing with the mockup
 
