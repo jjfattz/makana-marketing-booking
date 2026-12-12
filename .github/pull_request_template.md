@@ -13,4 +13,4 @@ Closes #
 - [ ] No doc change needed, because:
 
 ## After opening (see `AGENTS.md`)
-Wait for the merge (every 30 seconds, for 2 minutes, then wait for "merged"), pull it into local `main`, run the safe follow-ups, and give the user detailed steps for anything risky.
+Finish the task first (end the turn with the summary), with the merge checks running in the background (every 30 seconds, for 2 minutes, then wait for "merged"); then pull it into local `main`, run the safe follow-ups, and give the user detailed steps for anything risky.
